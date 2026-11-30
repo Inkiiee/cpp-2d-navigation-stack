@@ -76,6 +76,10 @@ namespace rcl_scan_match_backend{
         std::vector<double> cached_world_x_, cached_world_y_;
         double ref_cache_cx_ = 0, ref_cache_cy_ = 0;
         bool ref_cache_valid_ = false;
+        // 매칭 기준점 반경 m (ros param match_ref_radius). 품질 평가도 이 반경 안의 스캔 점으로만 한다.
+        double match_ref_radius_ = 5.0;
+        // > 0 이면 품질 rmse를 짝 거리가 이 값 안인 점으로만 계산한다 (ros param quality_max_correspondence).
+        double quality_max_correspondence_ = 0.0;
     public:
         ScanMatchBackend(Bridge* b, double pos_r=0.05, QObject* parent=nullptr);
         virtual ~ScanMatchBackend();

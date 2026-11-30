@@ -82,7 +82,8 @@ namespace rcl_scan_match{
         AlignmentQuality evaluateAlignment(
             const std::vector<double>& ref_x, const std::vector<double>& ref_y,
             const std::vector<double>& scan_x, const std::vector<double>& scan_y,
-            const Param& pose, double inlier_distance) const;
+            const Param& pose, double inlier_distance,
+            double max_correspondence = 0.0) const;   // > 0 이면 짝 거리가 이보다 먼 점은 rmse에서 뺀다 (inlier_ratio 분모에는 남는다)
         
         // ─── Iterative Closest Point (Point to Point) ────────────────────────────────
         Param runICP(

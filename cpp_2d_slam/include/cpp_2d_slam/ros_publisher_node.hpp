@@ -29,7 +29,14 @@ public:
         goal_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
             "/goal_pose", 10);
         tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+        // 스캔 매칭 기준점(world_map)을 가져오는 로봇 주변 반경 m. LiDAR 최대 거리에 맞춘다.
+        match_ref_radius_ = this->declare_parameter<double>("match_ref_radius", 5.0);
+        // > 0 이면 정합 품질 rmse를 짝 거리가 이 값 안인 점으로만 계산한다 m. 0이면 모든 점(기존 동작).
+        quality_max_correspondence_ = this->declare_parameter<double>("quality_max_correspondence", 0.0);
     }
+
+    double matchRefRadius() const { return match_ref_radius_; }
+    double qualityMaxCorrespondence() const { return quality_max_correspondence_; }
 
     // map→odom TF + 보정된 포즈 퍼블리시 (스캔매칭 결과마다 호출)
     void publishPoseAndTF(double map_x, double map_y, double map_theta,
@@ -120,6 +127,8 @@ private:
     std::chrono::steady_clock::time_point last_map_time_;
     bool map_published_once_ = false;
     std::mutex map_publish_mutex_;
+    double match_ref_radius_ = 5.0;
+    double quality_max_correspondence_ = 0.0;
 };
 
 #endif // __RCL_ROS_PUBLISHER_NODE_H__

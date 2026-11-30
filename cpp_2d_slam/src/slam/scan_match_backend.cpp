@@ -31,6 +31,14 @@ namespace rcl_scan_match_backend{
 
     void ScanMatchBackend::setRosPublisher(std::shared_ptr<RosPublisherNode> pub){
         ros_pub_ = pub;
+        if(ros_pub_ && std::isfinite(ros_pub_->matchRefRadius()) && ros_pub_->matchRefRadius() > 0.0){
+            match_ref_radius_ = ros_pub_->matchRefRadius();
+        }
+        if(ros_pub_ && std::isfinite(ros_pub_->qualityMaxCorrespondence())){
+            quality_max_correspondence_ = std::max(0.0, ros_pub_->qualityMaxCorrespondence());
+        }
+        qDebug() << "[CONFIG] match_ref_radius=" << match_ref_radius_ << "m"
+                 << "quality_max_correspondence=" << quality_max_correspondence_ << "m";
     }
 
     std::vector<sub_map>* ScanMatchBackend::getSubMaps(){
@@ -252,7 +260,7 @@ namespace rcl_scan_match_backend{
         double cache_dist = std::sqrt((map_x - ref_cache_cx_) * (map_x - ref_cache_cx_) + (map_y - ref_cache_cy_) * (map_y - ref_cache_cy_));
         if(!ref_cache_valid_ || cache_dist > 0.5){
             std::lock_guard<std::mutex> lock(shared_data_mutex_);
-            world_map.getAdjacentPosDownsampled(RobotBasePose(map_x, map_y, map_theta), cached_world_x_, cached_world_y_, 5.0, 0.1, true);
+            world_map.getAdjacentPosDownsampled(RobotBasePose(map_x, map_y, map_theta), cached_world_x_, cached_world_y_, match_ref_radius_, 0.1, true);
             ref_cache_cx_ = map_x;
             ref_cache_cy_ = map_y;
             ref_cache_valid_ = true;
@@ -312,8 +320,20 @@ namespace rcl_scan_match_backend{
             }
             p.theta = normalizeAngle(p.theta);
 
+            // 기준점은 로봇 주변 match_ref_radius_ 안에서만 가져오므로, 그보다 먼 스캔 점은 짝이 있을 수 없다.
+            // 이런 점까지 rmse에 넣으면 먼 점이 많은 LiDAR일수록 정합이 버려진다. 평가는 반경 안의 점으로만 한다.
+            std::vector<double> eval_x, eval_y;
+            eval_x.reserve(scan_x.size());
+            eval_y.reserve(scan_y.size());
+            const double eval_r2 = match_ref_radius_ * match_ref_radius_;
+            for(std::size_t i = 0; i < scan_x.size(); ++i){
+                if(scan_x[i] * scan_x[i] + scan_y[i] * scan_y[i] <= eval_r2){
+                    eval_x.push_back(scan_x[i]);
+                    eval_y.push_back(scan_y[i]);
+                }
+            }
             const auto quality = scan_matcher.evaluateAlignment(
-                world_x, world_y, scan_x, scan_y, p, 0.20);
+                world_x, world_y, eval_x, eval_y, p, 0.20, quality_max_correspondence_);
             const double scan_weight = rcl_scan_match_fusion::correctionWeight(
                 quality, csm_avg_score, odom_prediction, p, fusion_config_);
             const double innovation_xy = std::hypot(

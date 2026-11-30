@@ -58,7 +58,7 @@ namespace rcl_scan_match{
     AlignmentQuality ScanMatcher::evaluateAlignment(
         const std::vector<double>& ref_x, const std::vector<double>& ref_y,
         const std::vector<double>& scan_x, const std::vector<double>& scan_y,
-        const Param& pose, double inlier_distance) const
+        const Param& pose, double inlier_distance, double max_correspondence) const
     {
         AlignmentQuality quality;
         const std::size_t ref_count = std::min(ref_x.size(), ref_y.size());
@@ -73,6 +73,10 @@ namespace rcl_scan_match{
 
         double squared_error_sum = 0.0;
         std::size_t inlier_count = 0;
+        std::size_t rmse_count = 0;
+        const double max_corr2 = max_correspondence > 0.0
+            ? max_correspondence * max_correspondence
+            : std::numeric_limits<double>::infinity();
         const double cos_theta = std::cos(pose.theta);
         const double sin_theta = std::sin(pose.theta);
         for(std::size_t i = 0; i < scan_count; ++i){
@@ -88,7 +92,10 @@ namespace rcl_scan_match{
             const double dx = x - nearest_x.front();
             const double dy = y - nearest_y.front();
             const double squared_error = dx * dx + dy * dy;
-            squared_error_sum += squared_error;
+            if(squared_error <= max_corr2){
+                squared_error_sum += squared_error;
+                ++rmse_count;
+            }
             if(squared_error <= inlier_distance * inlier_distance){
                 ++inlier_count;
             }
@@ -98,7 +105,9 @@ namespace rcl_scan_match{
         if(quality.sample_count == 0){
             return quality;
         }
-        quality.rmse = std::sqrt(squared_error_sum / quality.sample_count);
+        if(rmse_count > 0){
+            quality.rmse = std::sqrt(squared_error_sum / rmse_count);
+        }
         quality.inlier_ratio = static_cast<double>(inlier_count) / quality.sample_count;
         return quality;
     }
