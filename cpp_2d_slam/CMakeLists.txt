@@ -114,6 +114,16 @@ if(G2O_INCLUDE_DIR AND G2O_CORE_LIBRARY AND G2O_STUFF_LIBRARY AND G2O_TYPES_SLAM
     ${G2O_TYPES_SLAM2D_LIBRARY}
     ${G2O_SOLVER_EIGEN_LIBRARY}
   )
+  # 소스로 설치한 g2o(G2O_HAVE_LOGGING)는 헤더 안에서 spdlog/fmt를 쓴다.
+  # g2o를 파일 경로로만 링크하면 fmt가 링크 줄에 빠져 "DSO missing from command line" 에러가 난다.
+  find_package(spdlog QUIET)
+  find_package(fmt QUIET)
+  if(spdlog_FOUND)
+    target_link_libraries(${PROJECT_NAME}_core spdlog::spdlog)
+  endif()
+  if(fmt_FOUND)
+    target_link_libraries(${PROJECT_NAME}_core fmt::fmt)
+  endif()
   message(STATUS "g2o found: enabling g2o pose graph optimization with Huber kernel on loop edges")
 else()
   message(STATUS "g2o not found: using built-in pose graph optimizer")
