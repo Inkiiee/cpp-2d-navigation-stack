@@ -2,6 +2,8 @@
 
 #include <QQuaternion>
 #include <QVector3D>
+#include <QDebug>
+#include <QString>
 #include <algorithm>
 #include <cmath>
 
@@ -40,6 +42,119 @@ void Bridge::trimHistoryLocked(){
     while(imu_history_.size() > kMaxSamples){
         imu_history_.pop_front();
     }
+    while(wheel_history_.size() > kMaxSamples){
+        wheel_history_.pop_front();
+    }
+    while(gyro_history_.size() > kMaxSamples){
+        gyro_history_.pop_front();
+    }
+}
+
+void Bridge::setYawFusion(const YawFusionConfig& config){
+    std::lock_guard<std::mutex> lock(pose_mutex_);
+    yaw_fusion_ = config;
+    gyro_bias_ = config.gyro_bias;
+    fused_initialized_ = false;
+}
+
+std::size_t Bridge::gyroSlipCount() const{
+    std::lock_guard<std::mutex> lock(pose_mutex_);
+    return gyro_slip_count_;
+}
+
+double Bridge::gyroBias() const{
+    std::lock_guard<std::mutex> lock(pose_mutex_);
+    return gyro_bias_;
+}
+
+bool Bridge::wheelRateLocked(double stamp, double& rate) const{
+    // stamp 직전 0.2 s 동안의 바퀴 yaw 변화율. 받은 바퀴 오도메트리가 stamp보다 늦게 끝나면 거기까지만 쓴다.
+    if(wheel_history_.size() < 2){
+        return false;
+    }
+    const double t1 = std::min(stamp, wheel_history_.back().stamp);
+    const double t0 = t1 - 0.2;
+    if(t0 < wheel_history_.front().stamp){
+        return false;
+    }
+    auto yaw_at = [this](double t){
+        for(std::size_t i = 1; i < wheel_history_.size(); ++i){
+            const auto& a = wheel_history_[i - 1];
+            const auto& b = wheel_history_[i];
+            if(t <= b.stamp){
+                const double dt = b.stamp - a.stamp;
+                const double r = dt > 1e-9 ? (t - a.stamp) / dt : 1.0;
+                return a.yaw + normalizeAngle(b.yaw - a.yaw) * r;
+            }
+        }
+        return wheel_history_.back().yaw;
+    };
+    rate = normalizeAngle(yaw_at(t1) - yaw_at(t0)) / (t1 - t0);
+    return true;
+}
+
+double Bridge::integrateYawLocked(double t0, double t1, double wheel_dtheta) const{
+    // [t0, t1]에서 쓸 수 있는 자이로 샘플(ZOH, gyro_max_age 안)이 덮는 부분은 자이로로, 나머지는 바퀴 회전율로 적분한다.
+    const double dt = t1 - t0;
+    if(dt <= 0.0){
+        return wheel_dtheta;
+    }
+    const double wheel_rate = wheel_dtheta / dt;
+    double dtheta = 0.0;
+    double covered = 0.0;
+    for(std::size_t i = 0; i < gyro_history_.size(); ++i){
+        const auto& s = gyro_history_[i];
+        if(s.stamp >= t1){
+            break;
+        }
+        const double next = (i + 1 < gyro_history_.size()) ? gyro_history_[i + 1].stamp : t1;
+        const double a = std::max(t0, s.stamp);
+        const double b = std::min({t1, next, s.stamp + yaw_fusion_.gyro_max_age});
+        if(b <= a){
+            continue;
+        }
+        const bool usable = yaw_fusion_.mode == YawFusionConfig::Mode::Gyro
+            || (yaw_fusion_.mode == YawFusionConfig::Mode::GyroOnSlip && s.slip);
+        if(usable){
+            dtheta += s.wz * (b - a);
+            covered += b - a;
+        }
+    }
+    return dtheta + wheel_rate * (dt - covered);
+}
+
+void Bridge::emitImuRateReceived(double stamp, double wz){
+    if(!std::isfinite(stamp) || !std::isfinite(wz)){
+        return;
+    }
+    std::lock_guard<std::mutex> lock(pose_mutex_);
+    if(yaw_fusion_.mode == YawFusionConfig::Mode::Wheel){
+        return;
+    }
+    GyroSample sample;
+    sample.stamp = stamp;
+    double wheel_rate = 0.0;
+    const bool has_wheel = wheelRateLocked(stamp, wheel_rate);
+    const bool wheel_straight = has_wheel && std::abs(wheel_rate) < yaw_fusion_.straight_rate;
+    if(yaw_fusion_.estimate_bias && wheel_straight
+        && std::abs(wz - gyro_bias_ - wheel_rate) < 0.5 * yaw_fusion_.slip_rate){
+        const double dt = gyro_history_.empty() ? 0.0 : std::max(0.0, stamp - gyro_history_.back().stamp);
+        const double alpha = std::clamp(dt / yaw_fusion_.bias_time_constant, 0.0, 0.05);
+        gyro_bias_ += alpha * (wz - wheel_rate - gyro_bias_);
+    }
+    sample.wz = wz - gyro_bias_;
+    sample.slip = wheel_straight && std::abs(sample.wz - wheel_rate) > yaw_fusion_.slip_rate;
+    if(sample.slip){
+        ++gyro_slip_count_;
+        qDebug() << "[GYRO] slip at" << QString::number(stamp, 'f', 3)
+                 << "gyro=" << sample.wz * 180.0 / M_PI << "deg/s wheel=" << wheel_rate * 180.0 / M_PI
+                 << "deg/s bias=" << gyro_bias_ * 180.0 / M_PI << "deg/s";
+    }
+    if(!gyro_history_.empty() && stamp < gyro_history_.back().stamp){
+        gyro_history_.clear();   // 시각이 거꾸로 가면 (bag을 다시 재생) 새로 시작
+    }
+    gyro_history_.push_back(sample);
+    trimHistoryLocked();
 }
 
 bool Bridge::sampleYawLocked(double stamp, double& yaw) const{
@@ -167,18 +282,59 @@ void Bridge::emitOdomDataReceived(double stamp, double x, double y, double z, do
     double cosr_cosp = 1.0 - 2.0 * (rx * rx + ry * ry);
     double rad_rx = std::atan2(sinr_cosp, cosr_cosp);
 
+    double out_x = x;
+    double out_y = y;
+    double out_yaw = rad_rz;
     {
         std::lock_guard<std::mutex> lock(pose_mutex_);
+        TimedPose wheel;
+        wheel.stamp = stamp;
+        wheel.x = x;
+        wheel.y = y;
+        wheel.yaw = rad_rz;
+        if(!wheel_history_.empty() && stamp < wheel_history_.back().stamp){
+            wheel_history_.clear();
+            fused_initialized_ = false;
+        }
+        wheel_history_.push_back(wheel);
+
+        if(yaw_fusion_.mode != YawFusionConfig::Mode::Wheel){
+            if(!fused_initialized_){
+                fused_ = wheel;
+                fused_initialized_ = true;
+            }else{
+                // 바퀴의 이동량(직전 바퀴 자세 기준)은 그대로 쓰고, yaw 증가만 자이로로 바꿀 수 있다.
+                const double c = std::cos(last_wheel_.yaw);
+                const double s = std::sin(last_wheel_.yaw);
+                const double dxw = x - last_wheel_.x;
+                const double dyw = y - last_wheel_.y;
+                const double local_dx = c * dxw + s * dyw;
+                const double local_dy = -s * dxw + c * dyw;
+                const double wheel_dtheta = normalizeAngle(rad_rz - last_wheel_.yaw);
+                const double dtheta = integrateYawLocked(last_wheel_.stamp, stamp, wheel_dtheta);
+                const double cf = std::cos(fused_.yaw + 0.5 * dtheta);
+                const double sf = std::sin(fused_.yaw + 0.5 * dtheta);
+                fused_.x += cf * local_dx - sf * local_dy;
+                fused_.y += sf * local_dx + cf * local_dy;
+                fused_.yaw = normalizeAngle(fused_.yaw + dtheta);
+                fused_.stamp = stamp;
+            }
+            last_wheel_ = wheel;
+            out_x = fused_.x;
+            out_y = fused_.y;
+            out_yaw = fused_.yaw;
+        }
+
         TimedPose pose;
         pose.stamp = stamp;
-        pose.x = x;
-        pose.y = y;
-        pose.yaw = rad_rz;
+        pose.x = out_x;
+        pose.y = out_y;
+        pose.yaw = out_yaw;
         odom_history_.push_back(pose);
         trimHistoryLocked();
     }
 
-    emit odomDataReceived(x, y, z, rad_rx, rad_ry, rad_rz);
+    emit odomDataReceived(out_x, out_y, z, rad_rx, rad_ry, out_yaw);
 }
 
 void Bridge::emitImuHeadingReceived(double stamp, double rx, double ry, double rz, double rw){
