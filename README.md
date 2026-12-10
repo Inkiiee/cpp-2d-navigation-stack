@@ -37,10 +37,10 @@ source install/setup.bash
 `cpp_2d_slam` 빌드에는 Qt 6가 필요합니다. g2o가 설치되어 있으면 pose graph 최적화에 사용하고, 없으면 내장 최적화기를 사용합니다.
 `-DCPP_2D_SLAM_REQUIRE_G2O=ON`을 주면 g2o를 못 찾을 때 구성 단계에서 실패합니다.
 
-CI(`.github/workflows/ci.yml`)는 ROS Humble desktop 컨테이너에서 네 가지 구성으로 빌드·테스트합니다.
+CI(`.github/workflows/ci.yml`)는 ROS Humble desktop 컨테이너에서 세 가지 구성으로 빌드·테스트합니다.
 `default`(내장 최적화기)는 반드시 통과해야 하고, `g2o`, `asan-ubsan`(AddressSanitizer +
-UndefinedBehaviorSanitizer), `tsan`(ThreadSanitizer)은 결과가 안정될 때까지 실패해도 워크플로를
-실패로 만들지 않습니다(`experimental`).
+UndefinedBehaviorSanitizer)은 결과가 안정될 때까지 실패해도 워크플로를 실패로 만들지 않습니다
+(`experimental`). ThreadSanitizer는 계측되지 않은 Qt·GLib에서 오탐이 나서 넣지 않았습니다.
 
 ## 실행
 
