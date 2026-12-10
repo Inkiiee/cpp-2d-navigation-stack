@@ -1,7 +1,7 @@
 #include "odom_receive_node.hpp"
 
-OdomLoader::OdomLoader(Bridge* b, const std::string& node_name)
-    : RosSubscriberNode(b, node_name, "/odom") {}
+OdomLoader::OdomLoader(Bridge* b, rclcpp::Node::SharedPtr node)
+    : RosSubscriber(b, std::move(node), "/odom") {}
 
 void OdomLoader::received(nav_msgs::msg::Odometry::UniquePtr msg){
     double stamp = static_cast<double>(msg->header.stamp.sec) + static_cast<double>(msg->header.stamp.nanosec) * 1e-9;

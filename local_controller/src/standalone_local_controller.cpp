@@ -80,6 +80,9 @@ StandaloneLocalController::StandaloneLocalController()
     declare_parameter<double>("safety_margin", 0.05);
   const double obstacle_max_range =
     declare_parameter<double>("obstacle_max_range", 2.0);
+  // 이 반경 안의 point는 로봇 자신으로 보고 코스트맵에 넣지 않는다. 음수면 robot_radius, 0이면 끈다.
+  const double body_filter_radius_param =
+    declare_parameter<double>("body_filter_radius", -1.0);
 
   // 0 또는 음수 파라미터 때문에 나눗셈/무한 루프가 생기지 않도록 제한한다.
   control_frequency_ = std::max(control_frequency_, 1.0);
@@ -109,9 +112,33 @@ StandaloneLocalController::StandaloneLocalController()
   obstacle_weight_ = std::max(obstacle_weight_, 0.0);
   velocity_weight_ = std::max(velocity_weight_, 0.0);
 
+  const double body_filter_radius =
+    body_filter_radius_param < 0.0 ? std::max(robot_radius, 0.0) : body_filter_radius_param;
   local_costmap_ = std::make_unique<LocalCostmap>(
     costmap_width, costmap_height, costmap_resolution,
-    robot_radius, safety_margin, obstacle_max_range);
+    robot_radius, safety_margin, obstacle_max_range, body_filter_radius);
+
+  // 코스트맵 밖은 충돌로 본다. 최고 속도로 prediction_horizon 동안 간 끝점이 코스트맵
+  // 반폭을 넘으면 모든 최고 속도 전진 궤적이 충돌로 판정되어 직진하지 못하고 계속 회피한다.
+  const double half_extent =
+    0.5 * std::min(std::max(costmap_width, 0.1), std::max(costmap_height, 0.1));
+  const double forward_reach = max_linear_velocity_ * prediction_horizon_;
+  if (forward_reach + std::max(costmap_resolution, 0.01) >= half_extent) {
+    RCLCPP_WARN(
+      get_logger(),
+      "max_linear_velocity x prediction_horizon = %.2f m reaches the local costmap edge "
+      "(half size %.2f m). Trajectories leaving the costmap count as collisions, so the robot "
+      "cannot drive straight at full speed. Make costmap_width/height larger than %.2f m or "
+      "shorten prediction_horizon.",
+      forward_reach, half_extent, 2.0 * (forward_reach + std::max(costmap_resolution, 0.01)));
+  }
+  // 코스트맵보다 먼 장애물은 어차피 표시되지 않는다.
+  if (obstacle_max_range > half_extent * std::sqrt(2.0)) {
+    RCLCPP_INFO(
+      get_logger(),
+      "obstacle_max_range %.2f m is beyond the local costmap; points outside it are ignored.",
+      obstacle_max_range);
+  }
 
   plan_sub_ = create_subscription<nav_msgs::msg::Path>(
     plan_topic_, rclcpp::QoS(10),
@@ -171,6 +198,17 @@ void StandaloneLocalController::planCallback(
     has_plan_ = false;
     current_plan_.poses.clear();
     resetPlanProgress();
+    // global_planner는 맵 안의 goal에 갈 길이 없을 때 goal 스탬프를 단 빈 경로로 실패를 알린다.
+    // 그 goal이 지금 goal이면 직진(GOAL_SEEKING)하지 않고 정지한다. 새 goal이나 같은 goal의
+    // 유효한 경로(맵이 갱신되어 길이 생긴 경우)가 오면 다시 움직인다.
+    if (has_goal_ && rclcpp::Time(msg->header.stamp) == rclcpp::Time(current_goal_.header.stamp)) {
+      goal_unreachable_ = true;
+      RCLCPP_ERROR(
+        get_logger(),
+        "Planner reports goal (%.2f, %.2f) unreachable; stopping until a new goal or a valid path.",
+        current_goal_.pose.position.x, current_goal_.pose.position.y);
+      return;
+    }
     followNominalState();
     RCLCPP_WARN(
       get_logger(), "Received an empty path; using goal-seeking fallback.");
@@ -187,6 +225,10 @@ void StandaloneLocalController::planCallback(
 
   current_plan_ = *msg;
   has_plan_ = true;
+  if (goal_unreachable_) {
+    RCLCPP_INFO(get_logger(), "Planner found a path to the goal; resuming.");
+  }
+  goal_unreachable_ = false;
   // 새 plan은 로봇의 현재 위치에서 시작하므로 진행 지점을 처음으로 되돌린다.
   resetPlanProgress();
   // 전역 플래너는 /map이 올 때마다(매핑 중이면 약 2초마다) 같은 goal로 재계획한다.
@@ -203,6 +245,7 @@ void StandaloneLocalController::goalCallback(
 {
   current_goal_ = *msg;
   has_goal_ = true;
+  goal_unreachable_ = false;
 
   // 기존 path의 끝점이 새 goal과 다르면 과거 path이므로 즉시 폐기한다.
   // 같은 goal에 대한 plan이 callback 순서상 먼저 도착한 경우에는 유지한다.
@@ -322,6 +365,15 @@ void StandaloneLocalController::controlLoop()
   const bool pose_is_fresh = selectPose(current_time);
   const bool scan_is_fresh =
     has_scan_ && seconds_since(last_scan_received_) <= scan_timeout_;
+
+  // 전역 플래너가 지금 goal에 갈 길이 없다고 알렸으면 정지한다.
+  if (goal_unreachable_) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 5000,
+      "Controller stopped: goal is unreachable according to the global planner.");
+    publishStop();
+    return;
+  }
 
   // 입력이 없거나 오래되면 가속도 제한을 거치지 않고 즉시 정지한다.
   const bool has_navigation_target = has_plan_ || has_goal_;

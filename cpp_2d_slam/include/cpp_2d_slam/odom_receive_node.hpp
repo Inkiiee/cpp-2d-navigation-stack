@@ -4,9 +4,9 @@
 #include "ros_subscriber_node.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 
-class OdomLoader : public RosSubscriberNode<nav_msgs::msg::Odometry, OdomLoader> {
+class OdomLoader : public RosSubscriber<nav_msgs::msg::Odometry, OdomLoader> {
 public:
-    OdomLoader(Bridge* b, const std::string& node_name = "odom_loader");
+    OdomLoader(Bridge* b, rclcpp::Node::SharedPtr node);
     void received(nav_msgs::msg::Odometry::UniquePtr msg);
 };
 

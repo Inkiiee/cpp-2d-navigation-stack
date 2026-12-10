@@ -10,8 +10,6 @@
 namespace rcl_pose_graph_type{
     struct Node: public rcl_slam_basic_type::RobotBasePose{
         Node(double xx=0, double yy=0, double t=0);
-        Node(const Node& n);
-        Node& operator=(const Node&) = default;
         Node(const rcl_slam_basic_type::RobotBasePose& p);
     };
     struct Edge{

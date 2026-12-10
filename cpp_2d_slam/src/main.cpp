@@ -10,7 +10,6 @@
 #include "sensor_receive_node.hpp"
 #include "odom_receive_node.hpp"
 #include "plan_receive_node.hpp"
-#include "teleopt.hpp"
 #include "ros_publisher_node.hpp"
 
 int main(int argc, char *argv[])
@@ -27,25 +26,22 @@ int main(int argc, char *argv[])
     QApplication app(non_ros_argc, non_ros_args_c_strings.data());
 
     Bridge bridge;
-    auto ros_pub = std::make_shared<RosPublisherNode>();
-    auto slam_system = std::make_unique<rcl_slam::SlamSystem>(&bridge, ros_pub);
+    // SLAM 프로세스의 ROS 입출력과 파라미터는 모두 이 노드 하나에 있다(기본 이름 cpp_2d_slam).
+    // 파라미터 YAML 섹션이 하나면 되고, launch에서 name=으로 이름을 바꿔도 겹칠 노드가 없다.
+    auto ros_node = std::make_shared<RosPublisherNode>();
+    auto slam_system = std::make_unique<rcl_slam::SlamSystem>(&bridge, ros_node);
 
-    //rcl 루프 실행 및 브리지 등록
-    auto receiver = std::make_shared<LaserScan>(&bridge, "my_laser_scan_node");
-    auto odomLoader = std::make_shared<OdomLoader>(&bridge);
-    auto imuLoader = std::make_shared<ImuLoader>(&bridge);
-    auto planReceiver = std::make_shared<PlanPathSubscriber>(&bridge);
+    // 입력 구독은 같은 노드에 붙는 도우미다. 구독마다 상호배제 콜백 그룹을 따로 둔다.
+    auto receiver = std::make_shared<LaserScan>(&bridge, ros_node);
+    auto odomLoader = std::make_shared<OdomLoader>(&bridge, ros_node);
+    auto imuLoader = std::make_shared<ImuLoader>(&bridge, ros_node);
+    auto planReceiver = std::make_shared<PlanPathSubscriber>(&bridge, ros_node);
 
-    auto sharedMemPtr = std::make_shared<SharedMem>();
-    // auto keyInputMon = std::make_shared<KeyInputMon>(sharedMemPtr);
-    // auto myTelNode = std::make_shared<MyTelNode>(sharedMemPtr);
-
-    rclcpp::executors::SingleThreadedExecutor ros_executor;
-    ros_executor.add_node(imuLoader);
-    ros_executor.add_node(odomLoader);
-    ros_executor.add_node(receiver);
-    ros_executor.add_node(planReceiver);
-    ros_executor.add_node(ros_pub);
+    // 콜백 그룹이 구독마다 나뉘어 있으므로 여러 스레드로 돌린다. 스캔 deskew가 도는 동안에도
+    // odom/IMU 콜백이 막히지 않는다. Bridge의 공유 상태는 pose_mutex_로, map→odom 재발행은
+    // 자체 mutex로 보호된다.
+    rclcpp::executors::MultiThreadedExecutor ros_executor;
+    ros_executor.add_node(ros_node);
 
     std::thread t1([&ros_executor](){
         ros_executor.spin();
@@ -59,17 +55,6 @@ int main(int argc, char *argv[])
     });
     shutdown_timer.start(50);
 
-    // std::thread t2([keyInputMon](){
-    //     keyInputMon->process();
-    // });
-
-    // std::thread t3([myTelNode](){
-    //     while(!is_end){
-    //         rclcpp::spin_some(myTelNode);
-    //     }
-    // });
-    // slam_system->setSharedMem(sharedMemPtr.get());
-
     int ret = app.exec();
 
     //종료.
@@ -79,12 +64,5 @@ int main(int argc, char *argv[])
     if(t1.joinable()){
         t1.join();
     }
-    // if(t2.joinable()){
-    //     t2.join();
-    // }
-    // if(t3.joinable()){
-    //     t3.join();
-    // }
-    // keyInputMon->end();
     return ret;
 }

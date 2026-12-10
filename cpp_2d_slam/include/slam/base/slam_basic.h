@@ -9,8 +9,9 @@ namespace rcl_slam_basic_type{
     struct Point{
         double x, y;
         
+        // 복사 생성자를 직접 정의하면 암묵적 대입 연산자가 deprecated가 되어 필드별 대입이 생긴다.
+        // 복사·대입은 컴파일러가 만든 것을 쓴다.
         Point(double xx=0, double yy=0);
-        Point(const Point& p);
         bool operator<(const Point& t) const;
     };
 
@@ -40,7 +41,6 @@ namespace rcl_slam_basic_type{
     struct RobotBasePose{
         double tx, ty, theta;
         RobotBasePose(double x=0, double y=0, double t=0);
-        RobotBasePose(const RobotBasePose& p);
     };
 }
 

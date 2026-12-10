@@ -110,3 +110,36 @@ TEST(ScanExtrinsic, DeskewAndFallbackOutputRobotFramePoints)
         expectPoint(fallback_xs, fallback_ys, i, xs[i], ys[i]);
     }
 }
+
+TEST(ScanExtrinsic, BodyFilterDropsPointsOnTheRobot)
+{
+    Bridge bridge;
+    for(int k = 0; k <= 50; ++k){
+        bridge.emitOdomDataReceived(k * 0.02, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    }
+
+    // 가운데 빔(90°)이 0.15 m에서 로봇 자신을 찍었다. 반경 0.3 m 몸체 필터로 버리고,
+    // 뒤의 빔은 각도가 밀리지 않고 그대로 (−2, 0)에 남아야 한다.
+    auto scan = threeBeamScan(0.5);
+    scan.ranges = {2.0F, 0.15F, 2.0F};
+    const ScanExtrinsic identity{};
+    const double body_radius = 0.3;
+
+    ScanAxis xs, ys;
+    ASSERT_TRUE(bridge.deskewScan(scan, xs, ys, identity, body_radius));
+    ASSERT_EQ(xs.size(), 2U);
+    expectPoint(xs, ys, 0, 2.0, 0.0);
+    expectPoint(xs, ys, 1, -2.0, 0.0);
+
+    ScanAxis fallback_xs, fallback_ys;
+    Bridge::projectScan(scan, identity, fallback_xs, fallback_ys, body_radius);
+    ASSERT_EQ(fallback_xs.size(), 2U);
+    expectPoint(fallback_xs, fallback_ys, 0, 2.0, 0.0);
+    expectPoint(fallback_xs, fallback_ys, 1, -2.0, 0.0);
+
+    // 반경 0이면 끈다.
+    ASSERT_TRUE(bridge.deskewScan(scan, xs, ys, identity, 0.0));
+    EXPECT_EQ(xs.size(), 3U);
+    EXPECT_FALSE(Bridge::insideBody(0.1, 0.0, 0.0));
+    EXPECT_TRUE(Bridge::insideBody(0.1, 0.0, 0.3));
+}

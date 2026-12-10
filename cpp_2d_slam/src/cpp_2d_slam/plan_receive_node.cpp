@@ -1,7 +1,7 @@
 #include "plan_receive_node.hpp"
 
-PlanPathSubscriber::PlanPathSubscriber(Bridge* b, const std::string& node_name)
-    : RosSubscriberNode(b, node_name, "/plan", rclcpp::QoS(10).reliable()) {}
+PlanPathSubscriber::PlanPathSubscriber(Bridge* b, rclcpp::Node::SharedPtr node)
+    : RosSubscriber(b, std::move(node), "/plan", rclcpp::QoS(10).reliable()) {}
 
 void PlanPathSubscriber::received(nav_msgs::msg::Path::UniquePtr msg){
     ScanAxis xs, ys;

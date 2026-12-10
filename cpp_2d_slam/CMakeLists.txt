@@ -40,6 +40,8 @@ find_package(tf2_geometry_msgs REQUIRED)
 # find Qt dependencies
 find_package(Qt6 REQUIRED COMPONENTS Gui Core Widgets)
 
+# CI의 g2o 잡이 켠다. g2o를 못 찾으면 내장 최적화기로 조용히 넘어가지 않고 구성 단계에서 실패한다.
+option(CPP_2D_SLAM_REQUIRE_G2O "Fail if g2o is not found" OFF)
 find_path(G2O_INCLUDE_DIR NAMES g2o/core/sparse_optimizer.h)
 find_library(G2O_CORE_LIBRARY NAMES g2o_core)
 find_library(G2O_STUFF_LIBRARY NAMES g2o_stuff)
@@ -62,10 +64,10 @@ set(QtLib
   Eigen3::Eigen
 )
 
+# src/cpp_2d_slam/teleopt.cpp(키보드 텔레옵 실험 코드)는 쓰지 않아 빌드하지 않는다.
 set(SLAM_CORE_SOURCES
   src/painter.cpp
   src/bridge.cpp
-  src/${PROJECT_NAME}/teleopt.cpp
   src/slam/base/scan_match.cpp
   src/slam/base/slam_basic.cpp
   src/slam/base/my_pose_graph.cpp
@@ -134,6 +136,9 @@ if(G2O_INCLUDE_DIR AND G2O_CORE_LIBRARY AND G2O_STUFF_LIBRARY AND G2O_TYPES_SLAM
   endif()
   message(STATUS "g2o found: enabling g2o pose graph optimization with Huber kernel on loop edges")
 else()
+  if(CPP_2D_SLAM_REQUIRE_G2O)
+    message(FATAL_ERROR "CPP_2D_SLAM_REQUIRE_G2O is ON but g2o was not found")
+  endif()
   message(STATUS "g2o not found: using built-in pose graph optimizer")
 endif()
 

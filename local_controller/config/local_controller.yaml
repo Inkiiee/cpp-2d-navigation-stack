@@ -37,6 +37,8 @@ standalone_local_controller:
     safety_margin: 0.05
     # 이 거리보다 먼 scan point는 Local Costmap 장애물로 사용하지 않는다.
     obstacle_max_range: 2.0
+    # 이 반경 안의 point는 LiDAR가 찍은 로봇 자신으로 보고 버린다. 음수면 robot_radius, 0이면 끈다.
+    body_filter_radius: -1.0
 
     prediction_horizon: 1.5
     prediction_step: 0.1

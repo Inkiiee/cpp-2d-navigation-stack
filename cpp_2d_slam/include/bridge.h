@@ -80,20 +80,22 @@ public:
     void emitImuHeadingReceived(double stamp, double rx, double ry, double rz, double rw);
     // 각 빔을 robot_frame 좌표로 옮긴 뒤(extrinsic) 빔 시각의 odom 자세로 펴서,
     // 스캔 종료 시각의 robot_frame 좌표로 돌려준다.
+    // body_radius > 0이면 robot_frame 원점에서 이 반경 안의 점(LiDAR가 찍은 로봇 몸체)을 버린다.
     bool deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, ScanAxis& ys,
-                    const ScanExtrinsic& extrinsic = ScanExtrinsic{});
+                    const ScanExtrinsic& extrinsic = ScanExtrinsic{}, double body_radius = 0.0);
     // 마지막 빔의 시각(초). deskewScan은 모든 빔을 이 시각의 robot_frame으로 옮긴다.
     static double scanEndStamp(const sensor_msgs::msg::LaserScan& scan);
     // stamp 시각의 odom 자세(보간, 기록 범위 밖은 kMaxPoseExtrapolation까지만 외삽). 어느 스레드에서 불러도 된다.
     bool sampleOdomPose(double stamp, TimedPose& pose) const;
     // deskew 없이 robot_frame 좌표로만 옮긴다 (odom 자세가 없을 때의 fallback).
     static void projectScan(const sensor_msgs::msg::LaserScan& scan, const ScanExtrinsic& extrinsic,
-                            ScanAxis& xs, ScanAxis& ys);
+                            ScanAxis& xs, ScanAxis& ys, double body_radius = 0.0);
+    // robot_frame 좌표 (x, y)가 몸체 필터 반경 안인가(반경이 0 이하면 항상 false).
+    static bool insideBody(double x, double y, double body_radius);
 
 private:
     mutable std::mutex pose_mutex_;
     std::deque<TimedPose> odom_history_;
-    std::deque<std::pair<double, double>> imu_history_;
 
     struct GyroSample{
         double stamp = 0.0;
@@ -116,7 +118,6 @@ private:
     static double stampToSeconds(const builtin_interfaces::msg::Time& stamp);
     void trimHistoryLocked();
     bool samplePoseLocked(double stamp, TimedPose& pose) const;
-    bool sampleYawLocked(double stamp, double& yaw) const;
 
 Q_SIGNALS:
     void scanDataReceived(const ScanAxis& xs, const ScanAxis& ys, double stamp);

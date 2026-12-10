@@ -26,6 +26,7 @@ cpp_2d_slam/
 ├── include/
 │   ├── bridge.h                          # ROS2 ↔ Qt 브리지
 │   ├── painter.h                         # Qt 시각화 위젯
+│   ├── shared_mem.h                      # Painter가 표시하는 속도·방향 값
 │   ├── nanoflann.h                       # 헤더온리 KDTree 라이브러리
 │   ├── slam/
 │   │   ├── slam.h                        # SlamSystem 오케스트레이터
@@ -37,11 +38,12 @@ cpp_2d_slam/
 │   │       ├── map_backend.h             # Occupancy grid map
 │   │       └── my_pose_graph.h           # Pose graph + 최적화
 │   └── cpp_2d_slam/
-│       ├── ros_subscriber_node.hpp       # [신규] CRTP 기반 ROS 구독 노드 템플릿
-│       ├── sensor_receive_node.hpp       # LaserScan 수신 노드
-│       ├── odom_receive_node.hpp         # Odometry 수신 노드
-│       ├── imu_receive_node.hpp          # IMU 수신 노드
-│       └── teleopt.hpp                   # 키보드 텔레옵 + SharedMem
+│       ├── ros_publisher_node.hpp        # SLAM 프로세스의 유일한 ROS 노드(cpp_2d_slam): 발행·파라미터
+│       ├── ros_subscriber_node.hpp       # 공용 노드에 구독을 붙이는 CRTP 도우미
+│       ├── sensor_receive_node.hpp       # LaserScan 구독
+│       ├── odom_receive_node.hpp         # Odometry 구독
+│       ├── imu_receive_node.hpp          # IMU 구독
+│       └── teleopt.hpp                   # 키보드 텔레옵(예전 실험 코드, 빌드 제외)
 └── src/
     ├── main.cpp                          # 진입점: ROS2/Qt 초기화, 쓰레드 생성
     ├── bridge.cpp                        # 센서 데이터 변환 + deskew
@@ -59,7 +61,7 @@ cpp_2d_slam/
         ├── sensor_receive_node.cpp       # LaserScan 수신 → Bridge 전달
         ├── odom_receive_node.cpp         # Odometry 수신 → Bridge 전달
         ├── imu_receive_node.cpp          # IMU 수신 → Bridge 전달
-        └── teleopt.cpp                   # 키보드 입력 처리 + cmd_vel 퍼블리시
+        └── teleopt.cpp                   # 키보드 텔레옵(예전 실험 코드, 빌드 제외)
 ```
 
 
@@ -392,7 +394,17 @@ Qt 위젯 기반 디버그 시각화 계층이다.
 
 ## 쓰레드 구조
 
-현재 구조는 Qt `QThread`를 분리해서 사용한다.
+ROS 쪽은 노드 하나(`cpp_2d_slam`, `RosPublisherNode`)에 모든 구독·발행·파라미터가 있다.
+구독(`LaserScan`, `OdomLoader`, `ImuLoader`, `PlanPathSubscriber`)은 이 노드에 붙는 도우미이고
+구독마다 상호배제 콜백 그룹을 따로 둔다. `MultiThreadedExecutor`로 돌리므로 스캔 deskew가
+도는 동안에도 odom/IMU 콜백이 막히지 않는다. Bridge의 odom·자이로 기록은 `pose_mutex_`로
+보호하고, deskew는 스캔 한 장의 빔 자세를 lock 한 번으로 뽑는다. 파라미터 YAML은 섹션 하나
+(`cpp_2d_slam:`)면 되고, launch에서 `name=`으로 이름을 바꿔도 겹칠 노드가 없다.
+
+LiDAR가 로봇 자신을 찍으면 `body_filter_radius`(m, `robot_frame` 원점 기준, 기본 0 = 끔) 안의
+점을 deskew 전에 버린다. 그런 점은 로봇과 함께 움직여 맵에 궤적 모양 잡음을 남긴다.
+
+Qt 쪽은 `QThread`를 분리해서 사용한다.
 
 - backend thread: `ScanMatchBackend`
 - loop thread: `LoopDetecter`

@@ -29,11 +29,16 @@ StandaloneGlobalPlanner::StandaloneGlobalPlanner(): Node("standalone_global_plan
   use_diagonal_ = declare_parameter<bool>("use_diagonal", true);
   max_snap_distance_ = declare_parameter<double>("max_snap_distance", 0.5);
   map_transient_local_ = declare_parameter<bool>("map_transient_local", false);
+  // 경로 포즈 간격(m). A* 경로는 셀마다(0.05 m) 포즈가 있어 제어기의 최근접점·경로 거리
+  // 계산을 키운다. 방향이 바뀌는 셀은 항상 남기고, 직선 구간은 이 간격으로 솎는다.
+  // 맵 해상도 이하면 모든 셀을 보낸다.
+  path_point_spacing_ = declare_parameter<double>("path_point_spacing", 0.1);
 
   obstacle_threshold_ = std::clamp(obstacle_threshold_, 0, 100);
   robot_radius_ = std::max(0.0, robot_radius_);
   safety_margin_ = std::max(0.0, safety_margin_);
   max_snap_distance_ = std::max(0.0, max_snap_distance_);
+  path_point_spacing_ = std::isfinite(path_point_spacing_) ? std::max(0.0, path_point_spacing_) : 0.0;
 
   // Static maps are sometimes published with transient_local durability.
   // Keep the default volatile mode unless the parameter is enabled.
@@ -143,6 +148,7 @@ void StandaloneGlobalPlanner::makeAndPublishPlan(){
   }
   if (!findNearestFreeCell(goal_index, snap_radius_cells, goal_index)) {
     RCLCPP_WARN(get_logger(), "Goal pose is inside an obstacle or inflated area.");
+    publishPlanFailure();
     return;
   }
   if (start_index != original_start) {
@@ -155,6 +161,7 @@ void StandaloneGlobalPlanner::makeAndPublishPlan(){
   const auto path_indices = runAStar(start_index, goal_index);
   if (path_indices.empty()) {
     RCLCPP_WARN(get_logger(), "No path found from start to goal.");
+    publishPlanFailure();
     return;
   }
 
@@ -163,6 +170,18 @@ void StandaloneGlobalPlanner::makeAndPublishPlan(){
   plan_pub_->publish(path);
 
   RCLCPP_INFO(get_logger(), "Published global path with %zu poses.", path.poses.size());
+}
+
+void StandaloneGlobalPlanner::publishPlanFailure() {
+  // 맵 안의 목표에 갈 길이 없다고 확정됐다. 아무것도 보내지 않으면 로컬 제어기는 map이 아직
+  // 없을 때처럼 목표로 직진(GOAL_SEEKING)해 벽 앞에서 회피와 BLOCKED를 반복한다.
+  // 빈 경로를 보내 실패를 알린다. 스탬프는 계획한 goal의 스탬프라, 제어기가 늦게 온 옛 goal의
+  // 실패를 새 goal의 실패로 착각하지 않는다. 시작점이 맵 밖이거나 장애물 안인 경우와
+  // goal이 맵 밖인 경우(탐사 중)는 실패로 보내지 않는다.
+  nav_msgs::msg::Path failure;
+  failure.header.stamp = goal_pose_.header.stamp;
+  failure.header.frame_id = mapFrame();
+  plan_pub_->publish(failure);
 }
 
 void StandaloneGlobalPlanner::buildInflatedGrid() {
@@ -331,9 +350,10 @@ nav_msgs::msg::Path StandaloneGlobalPlanner::buildPathMessage(const std::vector<
   nav_msgs::msg::Path path;
   path.header.stamp = now();
   path.header.frame_id = mapFrame();
-  path.poses.reserve(path_indices.size());
+  const std::vector<int> kept_indices = thinPath(path_indices);
+  path.poses.reserve(kept_indices.size());
 
-  for (const int index : path_indices) {
+  for (const int index : kept_indices) {
     const int x = index % static_cast<int>(map_->info.width);
     const int y = index / static_cast<int>(map_->info.width);
 
@@ -357,6 +377,39 @@ nav_msgs::msg::Path StandaloneGlobalPlanner::buildPathMessage(const std::vector<
   }
 
   return path;
+}
+
+std::vector<int> StandaloneGlobalPlanner::thinPath(const std::vector<int> & path_indices) const {
+  // 시작·끝 셀과 방향이 바뀌는 셀(모퉁이)은 항상 남긴다. 그래서 남긴 점을 잇는 선분은 원래 경로의
+  // 직선 구간 위에 놓이고 모퉁이를 깎지 않는다. 직선 구간 안에서는 마지막으로 남긴 점에서
+  // path_point_spacing 이상 떨어진 셀만 남긴다.
+  if (path_indices.size() <= 2 || path_point_spacing_ <= map_->info.resolution) {
+    return path_indices;
+  }
+  const int width = static_cast<int>(map_->info.width);
+  const auto cellOf = [width](int index) { return std::make_pair(index % width, index / width); };
+  const double spacing_cells = path_point_spacing_ / map_->info.resolution;
+
+  std::vector<int> kept;
+  kept.reserve(path_indices.size());
+  kept.push_back(path_indices.front());
+  for (size_t i = 1; i + 1 < path_indices.size(); ++i) {
+    const auto previous = cellOf(path_indices[i - 1]);
+    const auto current = cellOf(path_indices[i]);
+    const auto next = cellOf(path_indices[i + 1]);
+    const bool corner =
+      current.first - previous.first != next.first - current.first ||
+      current.second - previous.second != next.second - current.second;
+    const auto last = cellOf(kept.back());
+    const double distance_cells = std::hypot(
+      static_cast<double>(current.first - last.first),
+      static_cast<double>(current.second - last.second));
+    if (corner || distance_cells >= spacing_cells) {
+      kept.push_back(path_indices[i]);
+    }
+  }
+  kept.push_back(path_indices.back());
+  return kept;
 }
 
 bool StandaloneGlobalPlanner::findNearestFreeCell(

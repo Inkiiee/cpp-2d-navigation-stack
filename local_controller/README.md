@@ -31,7 +31,9 @@ Global `/map`이 아직 없어 `/plan`이 나오지 않는 동안에는 `/goal_p
 
 1. `cpp_2d_slam`이 raw scan을 deskew해 `/scan_deskewed`로 발행합니다.
 2. 매 point cloud마다 로봇 중심 rolling costmap을 새로 만듭니다.
-3. scan endpoint를 `robot_radius + safety_margin`만큼 inflation합니다.
+3. scan endpoint를 `robot_radius + safety_margin`만큼 inflation합니다. 로봇 중심에서
+   `body_filter_radius`(기본 `robot_radius`) 안의 point는 LiDAR가 찍은 로봇 자신(기둥, 범퍼)으로
+   보고 넣지 않습니다. 그대로 두면 로봇이 늘 충돌 상태가 되어 `BLOCKED`에서 빠져나오지 못합니다.
 4. global path의 lookahead point를 현재 로봇 포즈로 로봇 좌표에 변환합니다.
    로봇 포즈는 매 제어 주기 TF `global_frame ← robot_frame`(기본 `map ← base_link`)에서
    읽습니다. `cpp_2d_slam`이 `map → odom`을 50 Hz로 다시 보내므로 이 포즈는
@@ -67,6 +69,11 @@ pose, goal, point cloud 중 필요한 입력 없음
 `GOAL_SEEKING`에서는 현재 pose와 goal을 잇는 직선을 임시 reference로
 사용합니다. 주변 장애물은 피할 수 있지만 U자 장애물이나 막다른 길의
 전역적인 우회 경로는 map과 Global Planner가 준비된 뒤에 해결됩니다.
+
+Global Planner가 map 안의 goal에 갈 길이 없다고 알리면(goal 스탬프를 단 빈 `/plan`)
+`GOAL_SEEKING`으로 직진하지 않고 정지합니다. 새 `/goal_pose`가 오거나, map이 갱신되어
+같은 goal의 유효한 경로가 오면 다시 움직입니다. goal 스탬프가 다른 빈 경로는 예전처럼
+`GOAL_SEEKING` fallback으로 처리합니다.
 
 새 `/goal_pose`가 들어오면 끝점이 새 goal과 맞지 않는 과거 `/plan`은
 폐기합니다. Planner가 같은 goal의 경로를 발행하면 다시 `TRACKING`으로
@@ -129,6 +136,13 @@ ros2 launch local_controller navigation.launch.py \
 - `robot_radius`: 원형으로 가정한 실제 로봇 반경
 - `safety_margin`: 로봇 반경 바깥에 추가할 안전 여유
 - `costmap_width`, `costmap_height`: 로봇 중심 Local Costmap 전체 크기
+- `body_filter_radius`: 이 반경 안의 point는 로봇 자신으로 보고 버림. 음수(기본 -1)면
+  `robot_radius`, 0이면 끔. 몸체가 원보다 튀어나와 있으면 그만큼 키운다
+
+Local Costmap 밖은 관측 불가 영역이라 충돌로 봅니다. 그래서
+`max_linear_velocity × prediction_horizon`이 코스트맵 반폭에 가까우면 최고 속도 전진 궤적이 모두
+충돌로 판정되어 직진하지 못합니다. 시작할 때 이 조건을 검사해 경고하므로, 속도를 올릴 때는
+코스트맵을 그만큼 키우거나 `prediction_horizon`을 줄이세요.
 
 실제 장애물 inflation 반경은 다음과 같습니다.
 

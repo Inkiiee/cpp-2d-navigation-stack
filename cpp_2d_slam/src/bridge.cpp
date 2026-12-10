@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "slam_basic.h"
 
 #include <QQuaternion>
 #include <QVector3D>
@@ -21,12 +22,8 @@ Bridge::Bridge(QObject* parent): QObject(parent){
 }
 
 double Bridge::normalizeAngle(double angle){
-    // 2π씩 빼는 while 루프는 O(|angle|)이고 ±inf에서는 끝나지 않는다.
-    // remainder는 한 번에 [-π, π]로 보낸다. NaN/inf는 그대로 돌려 호출부의 isfinite 검사에 걸리게 한다.
-    if(!std::isfinite(angle)){
-        return angle;
-    }
-    return std::remainder(angle, 2.0 * M_PI);
+    // 구현은 하나만 둔다(rcl_slam_basic_transform::normalizeAngle, remainder 기반).
+    return rcl_slam_basic_transform::normalizeAngle(angle);
 }
 
 double Bridge::interpolateAngle(double from, double to, double ratio){
@@ -41,9 +38,6 @@ void Bridge::trimHistoryLocked(){
     constexpr std::size_t kMaxSamples = 400;
     while(odom_history_.size() > kMaxSamples){
         odom_history_.pop_front();
-    }
-    while(imu_history_.size() > kMaxSamples){
-        imu_history_.pop_front();
     }
     while(wheel_history_.size() > kMaxSamples){
         wheel_history_.pop_front();
@@ -158,57 +152,6 @@ void Bridge::emitImuRateReceived(double stamp, double wz){
     }
     gyro_history_.push_back(sample);
     trimHistoryLocked();
-}
-
-bool Bridge::sampleYawLocked(double stamp, double& yaw) const{
-    if(imu_history_.empty()){
-        return false;
-    }
-
-    if(imu_history_.size() == 1 || stamp <= imu_history_.front().first){
-        yaw = imu_history_.front().second;
-        return true;
-    }
-
-    if(stamp >= imu_history_.back().first){
-        const auto& last = imu_history_.back();
-        if(imu_history_.size() < 2){
-            yaw = last.second;
-            return true;
-        }
-
-        const auto& prev = imu_history_[imu_history_.size() - 2];
-        double dt = last.first - prev.first;
-        if(dt <= 1e-6){
-            yaw = last.second;
-            return true;
-        }
-
-        double ratio = (stamp - prev.first) / dt;
-        yaw = interpolateAngle(prev.second, last.second, ratio);
-        return true;
-    }
-
-    for(std::size_t i = 1; i < imu_history_.size(); ++i){
-        const auto& prev = imu_history_[i - 1];
-        const auto& next = imu_history_[i];
-        if(stamp > next.first){
-            continue;
-        }
-
-        double dt = next.first - prev.first;
-        if(dt <= 1e-6){
-            yaw = next.second;
-            return true;
-        }
-
-        double ratio = (stamp - prev.first) / dt;
-        yaw = interpolateAngle(prev.second, next.second, ratio);
-        return true;
-    }
-
-    yaw = imu_history_.back().second;
-    return true;
 }
 
 bool Bridge::samplePoseLocked(double stamp, TimedPose& pose) const{
@@ -349,14 +292,10 @@ void Bridge::emitOdomDataReceived(double stamp, double x, double y, double z, do
     emit odomDataReceived(out_x, out_y, z, rad_rx, rad_ry, out_yaw);
 }
 
-void Bridge::emitImuHeadingReceived(double stamp, double rx, double ry, double rz, double rw){
-    double yaw = quaternionToYaw(rx, ry, rz, rw);
-    {
-        std::lock_guard<std::mutex> lock(pose_mutex_);
-        imu_history_.push_back({stamp, yaw});
-        trimHistoryLocked();
-    }
-    emit imuHeadingReceived(yaw);
+void Bridge::emitImuHeadingReceived(double /*stamp*/, double rx, double ry, double rz, double rw){
+    // IMU 자세 yaw는 기록하지 않는다(예전 imu_history_는 아무 데서도 읽지 않았다).
+    // 자이로 융합은 emitImuRateReceived의 각속도를 쓴다.
+    emit imuHeadingReceived(quaternionToYaw(rx, ry, rz, rw));
 }
 
 ScanExtrinsic Bridge::extrinsicFromTransform(
@@ -384,7 +323,7 @@ ScanExtrinsic Bridge::extrinsicFromTransform(
 
 void Bridge::projectScan(
     const sensor_msgs::msg::LaserScan& scan, const ScanExtrinsic& extrinsic,
-    ScanAxis& xs, ScanAxis& ys)
+    ScanAxis& xs, ScanAxis& ys, double body_radius)
 {
     xs.clear();
     ys.clear();
@@ -397,8 +336,10 @@ void Bridge::projectScan(
             double x = 0.0;
             double y = 0.0;
             extrinsic.apply(std::cos(angle) * range, std::sin(angle) * range, x, y);
-            xs.push_back(x);
-            ys.push_back(y);
+            if(!insideBody(x, y, body_radius)){
+                xs.push_back(x);
+                ys.push_back(y);
+            }
         }
         angle += scan.angle_increment;
     }
@@ -414,8 +355,12 @@ bool Bridge::sampleOdomPose(double stamp, TimedPose& pose) const{
     return samplePoseLocked(stamp, pose);
 }
 
+bool Bridge::insideBody(double x, double y, double body_radius){
+    return body_radius > 0.0 && x * x + y * y < body_radius * body_radius;
+}
+
 bool Bridge::deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, ScanAxis& ys,
-                        const ScanExtrinsic& extrinsic){
+                        const ScanExtrinsic& extrinsic, double body_radius){
     xs.clear();
     ys.clear();
 
@@ -423,12 +368,12 @@ bool Bridge::deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, S
     const double time_increment = scan.time_increment;
     const double end_stamp = scanEndStamp(scan);
 
+    // 스캔 한 장의 빔 자세를 lock 한 번으로 뽑는다. 빔마다 잠그면 MultiThreadedExecutor에서
+    // 같이 도는 odom/IMU 콜백과 빔 수만큼 경합한다.
+    std::lock_guard<std::mutex> lock(pose_mutex_);
     TimedPose ref_pose;
-    {
-        std::lock_guard<std::mutex> lock(pose_mutex_);
-        if(!samplePoseLocked(end_stamp, ref_pose)){
-            return false;
-        }
+    if(!samplePoseLocked(end_stamp, ref_pose)){
+        return false;
     }
 
     xs.reserve(scan.ranges.size());
@@ -438,18 +383,19 @@ bool Bridge::deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, S
     for(std::size_t i = 0; i < scan.ranges.size(); ++i){
         double range = scan.ranges[i];
         if(std::isfinite(range) && range >= scan.range_min && range <= scan.range_max){
-            TimedPose beam_pose;
-            bool has_pose = false;
-            {
-                std::lock_guard<std::mutex> lock(pose_mutex_);
-                has_pose = samplePoseLocked(start_stamp + time_increment * static_cast<double>(i), beam_pose);
-            }
-
             // laser 좌표 → robot_frame 좌표. odom 자세는 robot_frame의 자세이므로
             // 장착 위치를 먼저 반영해야 회전 중 deskew와 출력 좌표계가 맞는다.
             double local_x = 0.0;
             double local_y = 0.0;
             extrinsic.apply(std::cos(angle) * range, std::sin(angle) * range, local_x, local_y);
+            if(insideBody(local_x, local_y, body_radius)){
+                angle += scan.angle_increment;
+                continue;  // LiDAR가 찍은 로봇 자신(기둥, 범퍼)
+            }
+
+            TimedPose beam_pose;
+            const bool has_pose = samplePoseLocked(
+                start_stamp + time_increment * static_cast<double>(i), beam_pose);
 
             if(has_pose){
                 double world_x = beam_pose.x + std::cos(beam_pose.yaw) * local_x - std::sin(beam_pose.yaw) * local_y;

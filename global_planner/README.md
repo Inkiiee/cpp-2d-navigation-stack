@@ -36,6 +36,7 @@ ROS 2 `nav_msgs/msg/OccupancyGrid` 위에서 A* 탐색을 수행해 전역 경�
 | `use_diagonal` | bool | `true` | 8방향 이동 사용 여부. `false`이면 4방향 이동 |
 | `max_snap_distance` | double | `0.5` | 시작점·목표점을 가까운 free cell로 보정할 최대 거리, 단위 m |
 | `map_transient_local` | bool | `false` | transient-local QoS로 latched map을 받을지 여부 |
+| `path_point_spacing` | double | `0.1` | 경로 포즈 간격, 단위 m. 방향이 바뀌는 cell은 항상 남기고 직선 구간만 이 간격으로 솎는다. 맵 해상도 이하면 모든 cell을 보낸다 |
 
 장애물 inflation 반경은 `robot_radius + safety_margin`입니다. `local_controller`가 쓰는
 값과 같아야 하며, 다르면 로컬 제어기가 통과할 수 없는 좁은 길로 전역 경로가 생성됩니다.
@@ -93,8 +94,16 @@ ros2 launch local_controller navigation.launch.py
 - 새 `/goal_pose`를 받으면 map과 pose가 준비된 경우 즉시 계획합니다.
 - 새 `/map`을 받으면 inflation grid를 다시 만들고, pose와 goal이 있으면 다시 계획합니다.
 - `/slam_pose` 갱신만으로는 경로를 다시 계획하지 않습니다.
-- map 밖의 시작점·목표점, snap할 수 없는 장애물 내부 위치, 도달 불가능한 목표에 대해서는 경로를 발행하지 않습니다.
+- map 밖의 시작점·목표점, snap할 수 없는 장애물 내부의 시작점에 대해서는 경로를 발행하지 않습니다.
+  (map이 아직 목표까지 자라지 않은 탐사 중이면 로컬 제어기가 목표로 직진하는 fallback을 씁니다.)
+- map 안의 목표에 갈 길이 없으면(A* 실패, snap할 수 없는 장애물 내부의 목표) **빈 경로**를 발행해
+  실패를 알립니다. 빈 경로의 스탬프는 계획한 goal의 스탬프이고, 로컬 제어기는 지금 goal과 스탬프가
+  같으면 직진하지 않고 정지합니다. map이 갱신되어 길이 생기면 다음 재계획에서 경로가 나가고
+  제어기가 다시 움직입니다.
 
 ## 경로 출력
 
 경로의 각 pose는 map cell 중심에 배치됩니다. 각 pose의 방향은 다음 pose를 향하고, 마지막 pose는 요청한 goal 방향을 유지합니다.
+A* 경로는 cell마다(해상도 0.05 m면 0.05 m마다) 점이 있어 제어기의 경로 계산을 키우므로,
+시작·끝과 방향이 바뀌는 cell(모퉁이)은 남기고 직선 구간만 `path_point_spacing` 간격으로 솎습니다.
+남긴 점을 잇는 선분은 원래 경로의 직선 구간 위에 있어 모퉁이를 깎지 않습니다.

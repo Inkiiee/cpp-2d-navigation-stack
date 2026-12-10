@@ -14,15 +14,16 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
-class LaserScan : public RosSubscriberNode<sensor_msgs::msg::LaserScan, LaserScan> {
+class LaserScan : public RosSubscriber<sensor_msgs::msg::LaserScan, LaserScan> {
 public:
-    LaserScan(Bridge* b, const std::string& node_name = "laser_scan_reader");
+    LaserScan(Bridge* b, rclcpp::Node::SharedPtr node);
     void received(sensor_msgs::msg::LaserScan::UniquePtr msg);
 
 private:
     // deskew가 끝난 로봇 기준 점군을 Local Controller에 전달한다.
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr deskewed_scan_pub_;
     std::string robot_frame_;
+    double body_filter_radius_ = 0.0;
 
     // scan frame → robot_frame 장착 위치. LiDAR는 고정돼 있다고 보고 처음 찾은 값을 계속 쓴다.
     std::unique_ptr<tf2_ros::Buffer> tf_buffer_;

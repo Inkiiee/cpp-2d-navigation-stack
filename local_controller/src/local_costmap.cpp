@@ -12,12 +12,14 @@
 
 LocalCostmap::LocalCostmap(
   double width, double height, double resolution,
-  double robot_radius, double safety_margin, double obstacle_max_range)
+  double robot_radius, double safety_margin, double obstacle_max_range,
+  double body_filter_radius)
 : width_(std::max(width, 0.1)),
   height_(std::max(height, 0.1)),
   resolution_(std::max(resolution, 0.01)),
   inflation_radius_(std::max(robot_radius + safety_margin, 0.0)),
   obstacle_max_range_(std::max(obstacle_max_range, 0.1)),
+  body_filter_radius_(std::max(body_filter_radius, 0.0)),
   cells_x_(static_cast<int>(std::ceil(width_ / resolution_))),
   cells_y_(static_cast<int>(std::ceil(height_ / resolution_)))
 {
@@ -48,7 +50,14 @@ bool LocalCostmap::update(const sensor_msgs::msg::PointCloud2 & cloud)
 
       // 너무 먼 벽까지 회피 대상으로 잡으면 가까운 주행 공간이 과도하게
       // 좁아질 수 있으므로 로봇 중심 반경으로 사용 범위를 제한한다.
-      if (std::hypot(x, y) > obstacle_max_range_) {
+      const double range = std::hypot(x, y);
+      if (range > obstacle_max_range_) {
+        continue;
+      }
+      // 로봇 몸체 안의 점은 LiDAR가 찍은 로봇 자신(기둥, 범퍼)이다. 그대로 두면 팽창되어
+      // 로봇이 늘 충돌 상태가 되고 BLOCKED에서 빠져나오지 못한다. 실제 장애물이 몸체 안에
+      // 들어올 수는 없으므로 버려도 안전하다.
+      if (range < body_filter_radius_) {
         continue;
       }
 

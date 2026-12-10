@@ -21,7 +21,6 @@ namespace rcl_pose_graph_type{
     using rcl_slam_basic_type::RobotBasePose;
 
     Node::Node(double x, double y, double theta): RobotBasePose(x, y, theta) {}
-    Node::Node(const Node& node): RobotBasePose(node.tx, node.ty, node.theta) {}
     Node::Node(const RobotBasePose& pose): RobotBasePose(pose.tx, pose.ty, pose.theta) {}
 
     Edge::Edge(int from_index, int to_index, double tx_info, double ty_info, double theta_info, bool loop):

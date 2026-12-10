@@ -88,6 +88,9 @@ private:
   bool has_goal_ = false;
   bool has_pose_ = false;
   bool has_scan_ = false;
+  // 전역 플래너가 지금 goal에 갈 길이 없다고 알렸다(goal 스탬프를 단 빈 경로). 새 goal이나
+  // 유효한 경로가 올 때까지 정지한다.
+  bool goal_unreachable_ = false;
 
   // 가장 최근에 받은 global path, map 기준 pose, robot 기준 costmap.
   nav_msgs::msg::Path current_plan_;

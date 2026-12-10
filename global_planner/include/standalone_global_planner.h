@@ -35,6 +35,7 @@ private:
     bool use_diagonal_ = true;
     double max_snap_distance_ = 0.5;
     bool map_transient_local_ = false;
+    double path_point_spacing_ = 0.1;
 
     bool has_map_ = false;
     bool has_pose_ = false;
@@ -55,11 +56,15 @@ private:
     void goalCallback(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
 
     void makeAndPublishPlan();
+    // 맵 안의 goal에 갈 길이 없을 때 빈 경로(스탬프 = goal 스탬프)를 보내 실패를 알린다.
+    void publishPlanFailure();
     void buildInflatedGrid();
     std::vector<int> runAStar(const int start_index, const int goal_index) const;
     std::vector<std::pair<int, int>> neighbors(const int x, const int y) const;
     std::vector<int> reconstructPath(const std::vector<int> & came_from, const int start_index, const int goal_index) const;
     nav_msgs::msg::Path buildPathMessage(const std::vector<int> & path_indices) const;
+    // 모퉁이 셀은 남기고 직선 구간을 path_point_spacing 간격으로 솎는다.
+    std::vector<int> thinPath(const std::vector<int> & path_indices) const;
     bool findNearestFreeCell(const int source_index, const int max_radius_cells, int & free_index) const;
     bool worldToMap(const geometry_msgs::msg::Point & point, int & mx, int & my) const;
     geometry_msgs::msg::Point mapToWorld(const int mx, const int my) const;

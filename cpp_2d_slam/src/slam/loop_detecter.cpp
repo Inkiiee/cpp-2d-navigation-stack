@@ -1,4 +1,5 @@
 #include "loop_detecter.h"
+#include "scan_match_fusion.h"
 
 #include <algorithm>
 #include <chrono>
@@ -21,12 +22,8 @@ namespace rcl_loop_detecter{
         constexpr double kMaxLoopRmse = 0.30;
         constexpr double kMinLoopInlierRatio = 0.35;
 
-        double normalizedConfidence(double value, double bad, double good){
-            if(good == bad){
-                return value >= good ? 1.0 : 0.0;
-            }
-            return std::clamp((value - bad) / (good - bad), 0.0, 1.0);
-        }
+        // 스캔 매칭 품질과 같은 식을 쓴다(scan_match_fusion.h에 하나만 둔다).
+        using rcl_scan_match_fusion::normalizedConfidence;
     }
 
     LoopDetecter::LoopDetecter(PoseGraph* pg, std::vector<rcl_map_backend::sub_map>* sm, std::mutex* mutex, QObject* parent)

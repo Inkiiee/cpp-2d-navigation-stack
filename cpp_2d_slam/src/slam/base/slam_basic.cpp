@@ -7,11 +7,9 @@ namespace rcl_slam_basic_type{
         if(x != t.x) return x < t.x;
         return y < t.y;
     }
-    Point::Point(const Point& p):x{p.x}, y{p.y}{}
     Point::Point(double xx, double yy):x{xx}, y{yy}{}
 
     RobotBasePose::RobotBasePose(double x, double y, double t):tx{x}, ty{y}, theta{t}{}
-    RobotBasePose::RobotBasePose(const RobotBasePose& p):tx{p.tx}, ty{p.ty}, theta{p.theta}{}
 }
 
 namespace rcl_slam_basic_transform{

@@ -6,6 +6,7 @@ on:
 
 jobs:
   build-and-test:
+    name: build-and-test (${{ matrix.name }})
     runs-on: ubuntu-22.04
     # GitHub 기본 러너에서 apt로 ROS를 깔면 실행마다 결과가 달라, 가끔 rclcpp를 찾는 CMake
     # 구성 단계에서 "No 'rosidl_typesupport_c' found"로 실패했다(코드와 무관, 같은 커밋도
@@ -13,6 +14,57 @@ jobs:
     # 컨테이너에서 돌린다.
     container:
       image: rostooling/setup-ros-docker:ubuntu-jammy-ros-humble-desktop-latest
+      # sanitizer 잡은 아래에서 커널 ASLR 설정을 바꿔야 해서 privileged로 띄운다.
+      options: ${{ matrix.container_options }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 기본 구성(내장 pose graph 최적화기). 이 잡은 반드시 통과해야 한다.
+          - name: default
+            cmake_args: ""
+            install_g2o: false
+            sanitizer: false
+            container_options: ""
+            experimental: false
+          # g2o 최적화 경로. g2o를 못 찾으면 구성 단계에서 실패시킨다.
+          - name: g2o
+            cmake_args: "-DCPP_2D_SLAM_REQUIRE_G2O=ON"
+            install_g2o: true
+            sanitizer: false
+            container_options: ""
+            experimental: true
+          # 메모리 오류와 정의되지 않은 동작.
+          - name: asan-ubsan
+            cmake_args: >-
+              -DCMAKE_BUILD_TYPE=RelWithDebInfo
+              "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+              -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined
+              -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined
+            install_g2o: false
+            sanitizer: true
+            container_options: "--privileged"
+            experimental: true
+          # backend·루프 검출·재구축 스레드와 공유 맵 사이의 데이터 경합.
+          # Qt와 ROS 라이브러리는 계측되지 않아 그쪽 보고가 섞일 수 있다.
+          - name: tsan
+            cmake_args: >-
+              -DCMAKE_BUILD_TYPE=RelWithDebInfo
+              "-DCMAKE_CXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer"
+              -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread
+              -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread
+            install_g2o: false
+            sanitizer: true
+            container_options: "--privileged"
+            experimental: true
+    # g2o·sanitizer 잡은 처음 몇 번 결과를 확인할 때까지 실패해도 워크플로를 실패로 만들지
+    # 않는다(결과는 각 잡에 그대로 남는다). 통과가 확인되면 experimental을 false로 바꾼다.
+    continue-on-error: ${{ matrix.experimental }}
+    env:
+      # ROS·Qt가 종료 시 남기는 누수 보고는 끈다. 그 밖의 오류는 바로 실패시킨다.
+      ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
     steps:
       # 이후 단계가 쓰는 git(checkout, action-ros-ci의 vcs import)과 sudo를 컨테이너에
       # 갖추므로 맨 앞에 둔다.
@@ -29,6 +81,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes qt6-base-dev
 
+      - name: Install g2o
+        if: ${{ matrix.install_g2o }}
+        run: sudo apt-get install --yes ros-humble-libg2o
+
+      # 러너 커널의 mmap 무작위화 비트가 크면 GCC 11의 ASan/TSan이 시작하자마자 죽는다.
+      - name: Lower ASLR entropy for sanitizers
+        if: ${{ matrix.sanitizer }}
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || echo "could not change vm.mmap_rnd_bits"
+
       # 다시 실패하면 ROS 설치 문제인지 바로 보이도록, 빌드 전에 메시지 typesupport가
       # ament 인덱스에 등록돼 있는지 확인한다.
       - name: Check ROS 2 message typesupports
@@ -42,3 +103,4 @@ jobs:
         with:
           package-name: cpp_2d_slam global_planner local_controller
           target-ros2-distro: humble
+          extra-cmake-args: ${{ matrix.cmake_args }}

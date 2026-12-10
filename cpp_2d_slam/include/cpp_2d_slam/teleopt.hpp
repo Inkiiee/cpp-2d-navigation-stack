@@ -10,20 +10,9 @@
 
 #include "rclcpp/rclcpp.hpp"
 #include "geometry_msgs/msg/twist.hpp"
+#include "shared_mem.h"
 
-using namespace std::chrono_literals;
-
-class SharedMem{
-private:
-    std::atomic<double> speed_;
-    std::atomic<double> theta_;
-public:
-    SharedMem();
-    double get_theta();
-    double get_speed();
-    void set_theta(double t);
-    void set_speed(double s);
-};
+// 키보드 텔레옵(예전 실험 코드). main에서 쓰지 않아 빌드에 넣지 않는다(CMakeLists.txt 참고).
 
 class MyTelNode : public rclcpp::Node{
 private:

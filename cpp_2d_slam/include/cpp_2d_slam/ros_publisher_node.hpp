@@ -18,7 +18,9 @@
 
 class RosPublisherNode : public rclcpp::Node {
 public:
-    explicit RosPublisherNode(const std::string& node_name = "slam_publisher")
+    // SLAM 프로세스의 유일한 ROS 노드. 발행·map→odom 재발행·파라미터를 맡고, 입력 구독
+    // (LaserScan, OdomLoader, ImuLoader, PlanPathSubscriber)도 이 노드에 붙는다.
+    explicit RosPublisherNode(const std::string& node_name = "cpp_2d_slam")
         : Node(node_name)
     {
         map_pub_ = this->create_publisher<nav_msgs::msg::OccupancyGrid>(

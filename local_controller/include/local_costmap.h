@@ -14,9 +14,11 @@ class LocalCostmap
 public:
   // 로봇 중심의 고정 크기 격자를 생성한다.
   // robot_radius와 safety_margin을 합친 거리만큼 장애물을 팽창시킨다.
+  // body_filter_radius: 로봇 중심에서 이 반경 안의 점은 LiDAR가 찍은 로봇 자신으로 보고 버린다.
   LocalCostmap(
     double width, double height, double resolution,
-    double robot_radius, double safety_margin, double obstacle_max_range);
+    double robot_radius, double safety_margin, double obstacle_max_range,
+    double body_filter_radius = 0.0);
 
   // cpp_2d_slam이 deskew한 최신 PointCloud2 한 장으로 코스트맵을 갱신한다.
   // x/y 필드가 없으면 false를 반환한다.
@@ -39,6 +41,7 @@ private:
   double resolution_;
   double inflation_radius_;
   double obstacle_max_range_;
+  double body_filter_radius_;
   int cells_x_;
   int cells_y_;
 

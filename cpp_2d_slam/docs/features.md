@@ -12,7 +12,8 @@
 | 토픽 | `/scan` |
 | 메시지 타입 | `sensor_msgs/msg/LaserScan` |
 | QoS | `SensorDataQoS` |
-| 처리 | 극좌표 → 직교좌표 변환, LiDAR 장착 위치 반영, deskew 적용 후 Bridge 전달 |
+| 처리 | 극좌표 → 직교좌표 변환, LiDAR 장착 위치 반영, 몸체 필터, deskew 적용 후 Bridge 전달 |
+| 몸체 필터 | `body_filter_radius`(m, 기본 0 = 끔) 안의 점(로봇 자신)을 버린다 |
 | TF | `robot_frame ← scan frame_id` (static). frame_id가 `robot_frame`이면 필요 없음 |
 
 **극좌표 → 직교좌표 변환**:
@@ -325,6 +326,9 @@ world 좌표 → pixel 좌표 변환 (`worldToPixel`):
 
 ## 9. 텔레옵 (`MyTelNode` + `KeyInputMon`)
 
+> 예전 실험 코드로, `main`에서 쓰지 않아 빌드에 넣지 않는다(`teleopt.cpp`). Painter가 표시하는
+> 속도·방향 값(`SharedMem`)은 `shared_mem.h`로 옮겼다.
+
 ### 9.1 키 매핑
 
 | 키 | 동작 | 범위 |
@@ -351,9 +355,7 @@ world 좌표 → pixel 좌표 변환 (`worldToPixel`):
 
 | 쓰레드 | 객체 | 역할 |
 |--------|------|------|
-| t1 (std::thread) | LaserScan, OdomLoader, ImuLoader | ROS2 spin |
-| t2 (std::thread) | KeyInputMon | 키보드 입력 |
-| t3 (std::thread) | MyTelNode | cmd_vel 퍼블리시 |
+| t1 (std::thread) | 노드 `cpp_2d_slam` (LaserScan, OdomLoader, ImuLoader, PlanPathSubscriber, map→odom 재발행) | `MultiThreadedExecutor` spin, 구독마다 콜백 그룹 분리 |
 | QThread 1 | ScanMatchBackend | 스캔 매칭 + 맵 관리 |
 | QThread 2 | LoopDetecter | 루프 탐지 |
 | QThread 3 | MapRebuildWorker | 맵 재구성 |

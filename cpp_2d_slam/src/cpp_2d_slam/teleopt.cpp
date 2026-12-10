@@ -1,18 +1,6 @@
 #include "teleopt.hpp"
 
-SharedMem::SharedMem(): speed_{0.0}, theta_{0.0}{}
-double SharedMem::get_theta(){
-    return theta_.load();
-}
-double SharedMem::get_speed(){
-    return speed_.load();
-}
-void SharedMem::set_theta(double t){
-    theta_.store(t);
-}
-void SharedMem::set_speed(double s){
-    speed_.store(s);
-}
+using namespace std::chrono_literals;
 
 KeyInputMon::KeyInputMon(const std::shared_ptr<SharedMem>& m): mem_{m}, is_end_{false}{
     tcgetattr(STDIN_FILENO, &old_setting_);
