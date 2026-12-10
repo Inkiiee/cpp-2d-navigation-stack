@@ -401,6 +401,17 @@ Qt 위젯 기반 디버그 시각화 계층이다.
 
 ### 2. scan 수신
 
+`LaserScan::received`
+
+-> scan의 `frame_id`가 `robot_frame`(기본 `base_link`)과 다르면 TF `robot_frame ← frame_id`를
+   찾아 LiDAR 장착 위치(extrinsic)로 캐시한다. 뒤집어 단 LiDAR(roll 180°)도 반영된다.
+   처음 2초 동안 TF가 없으면 스캔을 버리고 기다리며, 그 뒤에도 없으면 LiDAR가
+   `robot_frame` 원점에 있다고 보고(예전 동작) 경고를 계속 낸다.
+
+-> 각 빔을 `robot_frame` 좌표로 옮긴 뒤 빔 시각의 odom 자세로 deskew
+
+-> `/scan_deskewed`(`robot_frame`) 발행, `Bridge::scanDataReceived` emit
+
 `Bridge::scanDataReceived`
 
 -> `ScanMatchBackend::lidarUpdate`

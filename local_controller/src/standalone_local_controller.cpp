@@ -8,8 +8,6 @@
 
 StandaloneLocalController::StandaloneLocalController()
 : Node("standalone_local_controller"),
-  last_pose_received_(0, 0, RCL_ROS_TIME),
-  last_scan_received_(0, 0, RCL_ROS_TIME),
   state_since_(0, 0, RCL_ROS_TIME)
 {
   // 토픽 이름과 robot frame은 파라미터로 열어 두어 remap 없이도 변경할 수 있다.
@@ -206,7 +204,7 @@ void StandaloneLocalController::poseCallback(
 {
   current_pose_ = *msg;
   has_pose_ = true;
-  last_pose_received_ = now();
+  last_pose_received_ = std::chrono::steady_clock::now();
 }
 
 void StandaloneLocalController::scanCallback(
@@ -228,17 +226,21 @@ void StandaloneLocalController::scanCallback(
   }
 
   has_scan_ = true;
-  last_scan_received_ = now();
+  last_scan_received_ = std::chrono::steady_clock::now();
   costmap_pub_->publish(local_costmap_->toMessage(now(), robot_frame_));
 }
 
 void StandaloneLocalController::controlLoop()
 {
-  const auto current_time = now();
+  // 입력 신선도는 steady clock 기준 수신 경과 시간으로 판단한다 (ROS 시간이 멈춰도 timeout이 걸린다).
+  const auto current_time = std::chrono::steady_clock::now();
+  const auto seconds_since = [&current_time](std::chrono::steady_clock::time_point received) {
+      return std::chrono::duration<double>(current_time - received).count();
+    };
   const bool pose_is_fresh =
-    has_pose_ && (current_time - last_pose_received_).seconds() <= pose_timeout_;
+    has_pose_ && seconds_since(last_pose_received_) <= pose_timeout_;
   const bool scan_is_fresh =
-    has_scan_ && (current_time - last_scan_received_).seconds() <= scan_timeout_;
+    has_scan_ && seconds_since(last_scan_received_) <= scan_timeout_;
 
   // 입력이 없거나 오래되면 가속도 제한을 거치지 않고 즉시 정지한다.
   const bool has_navigation_target = has_plan_ || has_goal_;

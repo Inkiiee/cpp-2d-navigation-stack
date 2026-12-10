@@ -13,6 +13,21 @@ using ScanAxis = std::vector<double>;
 
 Q_DECLARE_METATYPE(ScanAxis)
 
+// LiDAR 장착 위치: laser 좌표계의 점을 robot_frame(base_link) 평면으로 옮기는 변환.
+// 3D TF를 평면에 투영한 것이라 뒤집어 단 LiDAR(roll 180°)도 y가 뒤집혀 올바로 들어간다.
+// 기본값은 항등 변환(LiDAR가 robot_frame 원점에 같은 방향으로 있다고 가정)이다.
+// Bridge 멤버 함수의 기본 인자로 쓰므로 클래스 밖(완전한 타입)에 둔다.
+struct ScanExtrinsic{
+    double r00 = 1.0, r01 = 0.0;
+    double r10 = 0.0, r11 = 1.0;
+    double tx = 0.0, ty = 0.0;
+
+    void apply(double laser_x, double laser_y, double& base_x, double& base_y) const{
+        base_x = r00 * laser_x + r01 * laser_y + tx;
+        base_y = r10 * laser_x + r11 * laser_y + ty;
+    }
+};
+
 class Bridge: public QObject{
     Q_OBJECT
 public:
@@ -44,6 +59,10 @@ public:
     // 시계가 서로 다를 때(use_sim_time 불일치 등) 수 초 이상을 외삽해 스캔을 망가뜨리는 것을 막는다.
     static constexpr double kMaxPoseExtrapolation = 0.2;
 
+    // TF(robot_frame ← laser)의 평행이동과 쿼터니언으로 ScanExtrinsic을 만든다.
+    static ScanExtrinsic extrinsicFromTransform(
+        double tx, double ty, double qx, double qy, double qz, double qw);
+
     Bridge(QObject* parent=nullptr);
     virtual ~Bridge() = default;
 
@@ -56,7 +75,13 @@ public:
     void emitPlanDataReceived(const ScanAxis& xs, const ScanAxis& ys);
     void emitOdomDataReceived(double stamp, double x, double y, double z, double rx, double ry, double rz, double rw);
     void emitImuHeadingReceived(double stamp, double rx, double ry, double rz, double rw);
-    bool deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, ScanAxis& ys);
+    // 각 빔을 robot_frame 좌표로 옮긴 뒤(extrinsic) 빔 시각의 odom 자세로 펴서,
+    // 스캔 종료 시각의 robot_frame 좌표로 돌려준다.
+    bool deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, ScanAxis& ys,
+                    const ScanExtrinsic& extrinsic = ScanExtrinsic{});
+    // deskew 없이 robot_frame 좌표로만 옮긴다 (odom 자세가 없을 때의 fallback).
+    static void projectScan(const sensor_msgs::msg::LaserScan& scan, const ScanExtrinsic& extrinsic,
+                            ScanAxis& xs, ScanAxis& ys);
 
 private:
     mutable std::mutex pose_mutex_;

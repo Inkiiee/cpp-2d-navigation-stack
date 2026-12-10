@@ -13,26 +13,83 @@ LaserScan::LaserScan(Bridge* b, const std::string& node_name)
     deskewed_scan_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
         deskewed_topic, rclcpp::SensorDataQoS());
 
+    // LiDAR 장착 위치(robot_frame ← scan frame)를 /tf_static에서 찾는다.
+    // TransformListener가 자체 스레드로 TF를 받으므로 이 노드의 executor와 무관하다.
+    tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
+
     RCLCPP_INFO(
         get_logger(), "Deskewed scan output: topic=%s frame=%s",
         deskewed_topic.c_str(), robot_frame_.c_str());
 }
 
+std::optional<ScanExtrinsic> LaserScan::scanExtrinsic(const std::string& scan_frame){
+    const std::string& frame = scan_frame.empty() ? robot_frame_ : scan_frame;
+    if(frame == robot_frame_){
+        return ScanExtrinsic{};
+    }
+    if(cached_extrinsic_ && cached_extrinsic_frame_ == frame){
+        return cached_extrinsic_;
+    }
+
+    if(tf_buffer_->canTransform(robot_frame_, frame, tf2::TimePointZero)){
+        try{
+            const auto transform = tf_buffer_->lookupTransform(
+                robot_frame_, frame, tf2::TimePointZero);
+            const auto& t = transform.transform.translation;
+            const auto& q = transform.transform.rotation;
+            cached_extrinsic_ = Bridge::extrinsicFromTransform(t.x, t.y, q.x, q.y, q.z, q.w);
+            cached_extrinsic_frame_ = frame;
+            RCLCPP_INFO(
+                get_logger(), "Scan extrinsic %s <- %s: x=%.3f m y=%.3f m yaw=%.1f deg%s",
+                robot_frame_.c_str(), frame.c_str(), cached_extrinsic_->tx, cached_extrinsic_->ty,
+                std::atan2(cached_extrinsic_->r10, cached_extrinsic_->r00) * 180.0 / M_PI,
+                used_identity_fallback_
+                    ? " (found late; earlier scans were used without it and may be offset in the map)"
+                    : "");
+            return cached_extrinsic_;
+        }catch(const tf2::TransformException& e){
+            RCLCPP_WARN_THROTTLE(
+                get_logger(), *get_clock(), 5000, "Scan extrinsic lookup failed: %s", e.what());
+        }
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if(!first_unresolved_scan_){
+        first_unresolved_scan_ = now;
+    }
+    if(now - *first_unresolved_scan_ < kTfWaitTime){
+        RCLCPP_WARN_THROTTLE(
+            get_logger(), *get_clock(), 1000,
+            "Waiting for TF %s <- %s; dropping scans until it is available.",
+            robot_frame_.c_str(), frame.c_str());
+        return std::nullopt;
+    }
+
+    // 예전 동작(LiDAR가 robot_frame 원점에 있다고 가정)으로 계속 동작하되, 장애물이
+    // 실제 장착 오프셋만큼 밀려 보일 수 있으므로 계속 알린다.
+    RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 5000,
+        "No TF %s <- %s. Assuming the LiDAR sits at the %s origin; obstacles and the SLAM pose "
+        "will be off by the real mounting offset. Publish a static transform for the LiDAR.",
+        robot_frame_.c_str(), frame.c_str(), robot_frame_.c_str());
+    used_identity_fallback_ = true;
+    return ScanExtrinsic{};
+}
+
 void LaserScan::received(sensor_msgs::msg::LaserScan::UniquePtr msg){
+    const auto extrinsic = scanExtrinsic(msg->header.frame_id);
+    if(!extrinsic){
+        return;  // 장착 위치 TF를 기다리는 중
+    }
+
     std::vector<double> xs, ys;
-    const bool deskewed = bridge_->deskewScan(*msg, xs, ys);
+    const bool deskewed = bridge_->deskewScan(*msg, xs, ys, *extrinsic);
     if(!deskewed){
         // 스캔 시각 근처의 odom 자세가 없으면(odom 미수신, 끊김, 스캔·odom 시계 불일치)
-        // scan을 버리지 않고 원본 좌표로 발행한다.
+        // scan을 버리지 않고 deskew 없이 robot_frame 좌표로만 옮겨 발행한다.
         // Local Controller는 pose/scan timeout으로 초기 구간을 안전하게 처리한다.
-        double rad = msg->angle_min;
-        for(auto r: msg->ranges){
-            if(std::isfinite(r) && r >= msg->range_min && r <= msg->range_max){
-                xs.push_back(std::cos(rad) * r);
-                ys.push_back(std::sin(rad) * r);
-            }
-            rad += msg->angle_increment;
-        }
+        Bridge::projectScan(*msg, *extrinsic, xs, ys);
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000,
             "No odom pose within %.2f s of the scan time (odom missing, stalled, or on a "

@@ -149,6 +149,7 @@ if(BUILD_TESTING)
     test/test_gyro_yaw_fusion.cpp
     test/test_deskew_extrapolation.cpp
     test/test_loop_correction.cpp
+    test/test_scan_extrinsic.cpp
   )
   target_link_libraries(test_cpp_2d_slam ${PROJECT_NAME}_core)
   set_tests_properties(test_cpp_2d_slam PROPERTIES

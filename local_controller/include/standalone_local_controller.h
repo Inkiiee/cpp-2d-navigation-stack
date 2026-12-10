@@ -1,6 +1,7 @@
 #ifndef LOCAL_CONTROLLER__STANDALONE_LOCAL_CONTROLLER_H_
 #define LOCAL_CONTROLLER__STANDALONE_LOCAL_CONTROLLER_H_
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <utility>
@@ -85,8 +86,11 @@ private:
   geometry_msgs::msg::PoseStamped current_goal_;
   geometry_msgs::msg::PoseWithCovarianceStamped current_pose_;
   std::unique_ptr<LocalCostmap> local_costmap_;
-  rclcpp::Time last_pose_received_;
-  rclcpp::Time last_scan_received_;
+  // 입력 timeout(안전 watchdog)은 steady clock으로 잰다. ROS 시간으로 재면 use_sim_time에서
+  // /clock이 멈췄을 때 경과 시간이 0으로 고정되어 timeout이 영원히 걸리지 않는다.
+  std::chrono::steady_clock::time_point last_pose_received_{};
+  std::chrono::steady_clock::time_point last_scan_received_{};
+  // 회피 유지 시간처럼 동작 자체의 타이머는 ROS 시간(시뮬레이션 배속을 따름)으로 둔다.
   rclcpp::Time state_since_;
   ControllerState state_ = ControllerState::TRACKING;
   int avoidance_direction_ = 0;

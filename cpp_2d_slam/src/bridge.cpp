@@ -359,7 +359,53 @@ void Bridge::emitImuHeadingReceived(double stamp, double rx, double ry, double r
     emit imuHeadingReceived(yaw);
 }
 
-bool Bridge::deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, ScanAxis& ys){
+ScanExtrinsic Bridge::extrinsicFromTransform(
+    double tx, double ty, double qx, double qy, double qz, double qw)
+{
+    ScanExtrinsic extrinsic;
+    const double norm = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    if(!std::isfinite(norm) || norm < 1e-9 || !std::isfinite(tx) || !std::isfinite(ty)){
+        return extrinsic;  // 잘못된 TF는 항등 변환으로 둔다
+    }
+    qx /= norm;
+    qy /= norm;
+    qz /= norm;
+    qw /= norm;
+
+    // 쿼터니언 회전 행렬의 왼쪽 위 2x2. laser의 z(높이)는 버리고 평면에 투영한다.
+    extrinsic.r00 = 1.0 - 2.0 * (qy * qy + qz * qz);
+    extrinsic.r01 = 2.0 * (qx * qy - qz * qw);
+    extrinsic.r10 = 2.0 * (qx * qy + qz * qw);
+    extrinsic.r11 = 1.0 - 2.0 * (qx * qx + qz * qz);
+    extrinsic.tx = tx;
+    extrinsic.ty = ty;
+    return extrinsic;
+}
+
+void Bridge::projectScan(
+    const sensor_msgs::msg::LaserScan& scan, const ScanExtrinsic& extrinsic,
+    ScanAxis& xs, ScanAxis& ys)
+{
+    xs.clear();
+    ys.clear();
+    xs.reserve(scan.ranges.size());
+    ys.reserve(scan.ranges.size());
+
+    double angle = scan.angle_min;
+    for(const float range : scan.ranges){
+        if(std::isfinite(range) && range >= scan.range_min && range <= scan.range_max){
+            double x = 0.0;
+            double y = 0.0;
+            extrinsic.apply(std::cos(angle) * range, std::sin(angle) * range, x, y);
+            xs.push_back(x);
+            ys.push_back(y);
+        }
+        angle += scan.angle_increment;
+    }
+}
+
+bool Bridge::deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, ScanAxis& ys,
+                        const ScanExtrinsic& extrinsic){
     xs.clear();
     ys.clear();
 
@@ -389,8 +435,11 @@ bool Bridge::deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, S
                 has_pose = samplePoseLocked(start_stamp + time_increment * static_cast<double>(i), beam_pose);
             }
 
-            double local_x = std::cos(angle) * range;
-            double local_y = std::sin(angle) * range;
+            // laser 좌표 → robot_frame 좌표. odom 자세는 robot_frame의 자세이므로
+            // 장착 위치를 먼저 반영해야 회전 중 deskew와 출력 좌표계가 맞는다.
+            double local_x = 0.0;
+            double local_y = 0.0;
+            extrinsic.apply(std::cos(angle) * range, std::sin(angle) * range, local_x, local_y);
 
             if(has_pose){
                 double world_x = beam_pose.x + std::cos(beam_pose.yaw) * local_x - std::sin(beam_pose.yaw) * local_y;

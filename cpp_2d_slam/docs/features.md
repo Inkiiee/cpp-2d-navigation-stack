@@ -12,13 +12,19 @@
 | 토픽 | `/scan` |
 | 메시지 타입 | `sensor_msgs/msg/LaserScan` |
 | QoS | `SensorDataQoS` |
-| 처리 | 극좌표 → 직교좌표 변환, deskew 적용 후 Bridge 전달 |
+| 처리 | 극좌표 → 직교좌표 변환, LiDAR 장착 위치 반영, deskew 적용 후 Bridge 전달 |
+| TF | `robot_frame ← scan frame_id` (static). frame_id가 `robot_frame`이면 필요 없음 |
 
 **극좌표 → 직교좌표 변환**:
 ```
 x = cos(angle) × range
 y = sin(angle) × range
 ```
+
+**LiDAR 장착 위치(extrinsic)**: 위 점을 TF `robot_frame ← frame_id`로 `robot_frame` 평면에 옮긴다.
+3D 회전을 평면에 투영하므로 뒤집어 단 LiDAR(roll 180°)는 y가 뒤집혀 들어간다.
+LiDAR는 고정돼 있다고 보고 처음 찾은 변환을 계속 쓴다. 시작 후 2초 동안 TF가 없으면
+스캔을 버리고 기다리고, 그 뒤에도 없으면 항등 변환(예전 동작)으로 진행하며 경고한다.
 
 유효 범위 필터링: `isfinite(r) && r >= range_min && r <= range_max`
 

@@ -36,7 +36,8 @@ Global `/map`이 아직 없어 `/plan`이 나오지 않는 동안에는 `/goal_p
 7. 전체 global path 거리와 trajectory 전체의 최소 장애물 여유를 평가합니다.
 8. `TRACKING`, `GOAL_SEEKING`, `AVOIDING`, `BLOCKED` 상태로 동작합니다.
 9. direct path가 연속 여러 번 안전할 때만 원래 추종 모드로 복귀합니다.
-10. pose 또는 point cloud가 timeout되면 항상 정지합니다.
+10. pose 또는 point cloud가 timeout되면 항상 정지합니다. timeout은 steady clock 기준
+    수신 경과 시간으로 재므로, `use_sim_time`에서 `/clock`이 멈춰도 정지가 보장됩니다.
 
 ## Map 없는 경우의 fallback
 
