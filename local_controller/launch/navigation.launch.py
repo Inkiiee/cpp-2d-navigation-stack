@@ -44,6 +44,9 @@ def generate_launch_description():
     # Global Planner:
     # /map + /slam_pose + /goal_pose를 받아 /plan을 발행한다.
     # cpp_2d_slam의 transient_local /map을 시작 순서와 관계없이 받도록 설정한다.
+    # robot_radius / safety_margin은 local_controller와 반드시 같은 값을 써야 한다.
+    # 전역 경로의 팽창 반경이 로컬 제어기보다 작으면 제어기가 통과할 수 없는
+    # 좁은 길로 경로가 생성된다.
     global_planner_node = Node(
         package="global_planner",
         executable="standalone_global_planner",
@@ -57,6 +60,8 @@ def generate_launch_description():
                 "goal_topic": "/goal_pose",
                 "plan_topic": "/plan",
                 "map_transient_local": True,
+                "robot_radius": ParameterValue(robot_radius, value_type=float),
+                "safety_margin": ParameterValue(safety_margin, value_type=float),
             }
         ],
     )

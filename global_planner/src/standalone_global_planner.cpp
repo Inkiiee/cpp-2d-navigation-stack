@@ -25,12 +25,14 @@ StandaloneGlobalPlanner::StandaloneGlobalPlanner(): Node("standalone_global_plan
   obstacle_threshold_ = declare_parameter<int>("obstacle_threshold", 50);
   allow_unknown_ = declare_parameter<bool>("allow_unknown", true);
   robot_radius_ = declare_parameter<double>("robot_radius", 0.25);
+  safety_margin_ = declare_parameter<double>("safety_margin", 0.05);
   use_diagonal_ = declare_parameter<bool>("use_diagonal", true);
   max_snap_distance_ = declare_parameter<double>("max_snap_distance", 0.5);
   map_transient_local_ = declare_parameter<bool>("map_transient_local", false);
 
   obstacle_threshold_ = std::clamp(obstacle_threshold_, 0, 100);
   robot_radius_ = std::max(0.0, robot_radius_);
+  safety_margin_ = std::max(0.0, safety_margin_);
   max_snap_distance_ = std::max(0.0, max_snap_distance_);
 
   // Static maps are sometimes published with transient_local durability.
@@ -56,9 +58,10 @@ StandaloneGlobalPlanner::StandaloneGlobalPlanner(): Node("standalone_global_plan
 
   RCLCPP_INFO(
     get_logger(),
-    "Standalone planner ready: map=%s pose=%s goal=%s plan=%s radius=%.3f m",
+    "Standalone planner ready: map=%s pose=%s goal=%s plan=%s "
+    "radius=%.3f m margin=%.3f m inflation=%.3f m",
     map_topic_.c_str(), pose_topic_.c_str(), goal_topic_.c_str(), plan_topic_.c_str(),
-    robot_radius_);
+    robot_radius_, safety_margin_, inflationRadius());
 }
 
 void StandaloneGlobalPlanner::mapCallback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg){
@@ -183,11 +186,12 @@ void StandaloneGlobalPlanner::buildInflatedGrid() {
     }
   }
 
-  const double radius_cells = robot_radius_ / map_->info.resolution;
+  const double radius_cells = inflationRadius() / map_->info.resolution;
   const int radius_limit = static_cast<int>(std::ceil(radius_cells));
   const double radius_squared = radius_cells * radius_cells;
 
-  // Mark every cell within robot_radius of each obstacle as blocked.
+  // Mark every cell within robot_radius + safety_margin of each obstacle as
+  // blocked, matching the local controller's inflation.
   for (const int obstacle_index : obstacle_indices) {
     const int obstacle_x = obstacle_index % width;
     const int obstacle_y = obstacle_index / width;

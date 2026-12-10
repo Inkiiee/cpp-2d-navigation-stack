@@ -29,6 +29,9 @@ private:
     int obstacle_threshold_ = 50;
     bool allow_unknown_ = true;
     double robot_radius_ = 0.25;
+    // local_controller와 동일하게 robot_radius + safety_margin 만큼 팽창시킨다.
+    // 두 값이 어긋나면 전역 경로가 로컬 제어기 기준으로는 통과 불가인 곳을 지난다.
+    double safety_margin_ = 0.05;
     bool use_diagonal_ = true;
     double max_snap_distance_ = 0.5;
     bool map_transient_local_ = false;
@@ -68,6 +71,7 @@ private:
     bool inBounds(const int x, const int y) const;
     inline int toIndex(const int x, const int y) const { return y * static_cast<int>(map_->info.width) + x; }
     inline std::string mapFrame() const { return map_->header.frame_id.empty() ? "map" : map_->header.frame_id; }
+    inline double inflationRadius() const { return robot_radius_ + safety_margin_; }
     void warnIfFrameMismatch(const std::string & frame_id, const char * source_name) const;
     geometry_msgs::msg::Quaternion yawToQuaternion(const double yaw) const;
     double yawFromQuaternion(const geometry_msgs::msg::Quaternion & q) const;

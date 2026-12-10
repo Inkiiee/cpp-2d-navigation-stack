@@ -103,10 +103,10 @@ namespace rcl_map_backend{
 
     bool MapBackend::isStaticCell(const Weight& weight) const{
         int total = weight.hit_count + weight.miss_count;
-        if(total < 3) return false;  // 최소 3회 이상 관측된 셀만
+        if(total < kMinObservationCount) return false;  // 최소 관측 횟수를 넘긴 셀만
 
         double occupied_ratio = static_cast<double>(weight.hit_count) / total;
-        return occupied_ratio >= 0.7;
+        return occupied_ratio >= kOccupiedRatioThreshold;
     }
 
     void MapBackend::getPos(std::vector<double>& x, std::vector<double>& y, bool static_only){
@@ -336,14 +336,10 @@ namespace rcl_map_backend{
 
             const Weight& w = entry.second;
             int total = w.hit_count + w.miss_count;
-            if(total == 0) continue;
+            if(total == 0) continue;  // 관측이 없는 셀은 unknown(-1)으로 남긴다
 
-            double occ_ratio = static_cast<double>(w.hit_count) / total;
-            if(occ_ratio >= 0.80 && total >= 5){
-                data[idx] = 100;  // occupied
-            } else {
-                data[idx] = 0;    // free
-            }
+            // 스캔 매칭 레퍼런스(static_only)와 동일한 기준으로 판정한다.
+            data[idx] = isStaticCell(w) ? 100 : 0;
         }
     }
 }

@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.8)
 project(cpp_2d_slam)
 
+# colcon은 기본 빌드 타입을 지정하지 않으므로 그냥 빌드하면 최적화가 꺼진 채(-O0)
+# 만들어진다. 스캔 매칭(NDT/CSM/KD-tree)이 수 배 느려져 실시간성에 직접 영향을 주므로
+# 명시적인 지정이 없을 때만 Release를 기본값으로 둔다.
+# 디버그 심볼이 필요하면 --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo 로 덮어쓴다.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 

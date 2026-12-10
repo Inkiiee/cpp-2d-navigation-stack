@@ -28,6 +28,8 @@ colcon build --packages-select cpp_2d_slam global_planner local_controller
 source install/setup.bash
 ```
 
+세 패키지 모두 `CMAKE_BUILD_TYPE`을 따로 주지 않으면 `Release`로 빌드됩니다. 디버깅용으로는 `--cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo`를 붙여 덮어쓰면 됩니다.
+
 `cpp_2d_slam` 빌드에는 Qt 6가 필요합니다. g2o가 설치되어 있으면 pose graph 최적화에 사용하고, 없으면 내장 최적화기를 사용합니다.
 
 ## 실행

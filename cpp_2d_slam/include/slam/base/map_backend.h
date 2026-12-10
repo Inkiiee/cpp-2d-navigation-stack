@@ -32,6 +32,13 @@ namespace rcl_map_backend{
 
     class MapBackend{
     private:
+        // 점유 셀 판정 기준. 스캔 매칭 레퍼런스(getPos/getAdjacentPos*의 static_only)와
+        // ROS로 나가는 /map(getOccupancyGridData)이 반드시 같은 기준을 쓰도록
+        // 여기서 한 번만 정의한다. 두 기준이 다르면 SLAM이 벽으로 쓰는 셀을
+        // 전역 플래너는 자유 공간으로 보게 된다.
+        static constexpr int kMinObservationCount = 3;
+        static constexpr double kOccupiedRatioThreshold = 0.7;
+
         double pos_r;
         size_t frame_index = 0;
         WeightMap wm;

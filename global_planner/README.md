@@ -4,7 +4,7 @@ ROS 2 `nav_msgs/msg/OccupancyGrid` 위에서 A* 탐색을 수행해 전역 경�
 
 ## 동작 과정
 
-1. `/map`을 받으면 점유 값과 `robot_radius`를 이용해 장애물 inflation grid를 만듭니다.
+1. `/map`을 받으면 점유 값과 `robot_radius + safety_margin`을 이용해 장애물 inflation grid를 만듭니다.
 2. `/slam_pose`를 A* 시작 위치로 사용합니다.
 3. `/goal_pose`를 받으면 시작점과 목표점을 map cell로 변환합니다.
 4. 시작점 또는 목표점이 inflation 영역 안에 있으면 `max_snap_distance` 범위에서 가장 가까운 free cell을 찾습니다.
@@ -31,12 +31,17 @@ ROS 2 `nav_msgs/msg/OccupancyGrid` 위에서 A* 탐색을 수행해 전역 경�
 | `plan_topic` | string | `/plan` | 전역 경로 출력 토픽 |
 | `obstacle_threshold` | int | `50` | 이 값 이상의 점유 cell을 장애물로 처리하며, 범위는 0~100으로 제한 |
 | `allow_unknown` | bool | `true` | 점유 값 `-1`인 unknown cell의 통과 허용 여부 |
-| `robot_radius` | double | `0.25` | 장애물 inflation 반경, 단위 m |
+| `robot_radius` | double | `0.25` | 로봇 반경, 단위 m |
+| `safety_margin` | double | `0.05` | 로봇 반경에 더하는 여유 거리, 단위 m |
 | `use_diagonal` | bool | `true` | 8방향 이동 사용 여부. `false`이면 4방향 이동 |
 | `max_snap_distance` | double | `0.5` | 시작점·목표점을 가까운 free cell로 보정할 최대 거리, 단위 m |
 | `map_transient_local` | bool | `false` | transient-local QoS로 latched map을 받을지 여부 |
 
-`obstacle_threshold`, `robot_radius`, `max_snap_distance`는 노드 시작 시 유효 범위로 보정됩니다.
+장애물 inflation 반경은 `robot_radius + safety_margin`입니다. `local_controller`가 쓰는
+값과 같아야 하며, 다르면 로컬 제어기가 통과할 수 없는 좁은 길로 전역 경로가 생성됩니다.
+`navigation.launch.py`는 두 노드에 같은 값을 함께 전달합니다.
+
+`obstacle_threshold`, `robot_radius`, `safety_margin`, `max_snap_distance`는 노드 시작 시 유효 범위로 보정됩니다.
 
 ## 빌드
 

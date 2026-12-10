@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.8)
 project(local_controller)
 
+# 지정이 없으면 Release로 빌드한다. colcon 기본값은 빈 문자열이라 제어 주기마다
+# 도는 궤적 평가가 -O0으로 빌드된다. RelWithDebInfo 등은 --cmake-args로 덮어쓴다.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
