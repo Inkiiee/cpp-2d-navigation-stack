@@ -81,9 +81,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes qt6-base-dev
 
+      # ROS의 libg2o 헤더(base_fixed_sized_edge.h)가 <ceres/internal/fixed_array.h>를 include하는데
+      # ros-humble-libg2o는 Ceres 헤더를 의존성으로 깔지 않는다. 헤더만 쓰므로 libceres-dev를 함께 깐다.
       - name: Install g2o
         if: ${{ matrix.install_g2o }}
-        run: sudo apt-get install --yes ros-humble-libg2o
+        run: sudo apt-get install --yes ros-humble-libg2o libceres-dev
 
       # 러너 커널의 mmap 무작위화 비트가 크면 GCC 11의 ASan/TSan이 시작하자마자 죽는다.
       - name: Lower ASLR entropy for sanitizers
