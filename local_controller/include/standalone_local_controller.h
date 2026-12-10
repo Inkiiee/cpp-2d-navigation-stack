@@ -130,6 +130,9 @@ private:
   double normalizeAngle(double angle) const;
 
   void changeState(ControllerState new_state);
+  // plan 유무가 바뀌었을 때 TRACKING/GOAL_SEEKING 사이만 맞춘다.
+  // AVOIDING/BLOCKED는 회피 유지 조건을 만족할 때 computeVelocityCommand가 직접 빠져나온다.
+  void followNominalState();
   ControllerState nominalState() const;
   const char * stateName(ControllerState state) const;
   bool planMatchesCurrentGoal(const nav_msgs::msg::Path & plan) const;

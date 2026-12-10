@@ -53,6 +53,8 @@ ROS2 데이터를 Qt signal/slot 시스템으로 전달하는 중개 계층이�
 
 - odom/IMU 히스토리를 최대 400 샘플까지 유지
 - 선형 보간으로 임의 시점의 pose/yaw 추정
+- odom 기록 범위 밖은 `Bridge::kMaxPoseExtrapolation`(0.2 s)까지만 외삽하고,
+  그보다 멀면 실패로 처리한다 (odom 끊김, 스캔·odom 시계 불일치)
 - 보간 실패 시 raw 극좌표 변환으로 fallback
 
 ### 2.2 Signal 목록

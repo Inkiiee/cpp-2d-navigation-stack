@@ -22,7 +22,8 @@ void LaserScan::received(sensor_msgs::msg::LaserScan::UniquePtr msg){
     std::vector<double> xs, ys;
     const bool deskewed = bridge_->deskewScan(*msg, xs, ys);
     if(!deskewed){
-        // odom 이력이 아직 없으면 scan을 버리지 않고 원본 좌표로 발행한다.
+        // 스캔 시각 근처의 odom 자세가 없으면(odom 미수신, 끊김, 스캔·odom 시계 불일치)
+        // scan을 버리지 않고 원본 좌표로 발행한다.
         // Local Controller는 pose/scan timeout으로 초기 구간을 안전하게 처리한다.
         double rad = msg->angle_min;
         for(auto r: msg->ranges){
@@ -34,7 +35,9 @@ void LaserScan::received(sensor_msgs::msg::LaserScan::UniquePtr msg){
         }
         RCLCPP_WARN_THROTTLE(
             get_logger(), *get_clock(), 5000,
-            "No odom history for scan deskew; publishing the raw aligned cloud.");
+            "No odom pose within %.2f s of the scan time (odom missing, stalled, or on a "
+            "different clock than /scan); publishing the raw cloud without deskew.",
+            Bridge::kMaxPoseExtrapolation);
     }
 
     publishDeskewedScan(*msg, xs, ys);

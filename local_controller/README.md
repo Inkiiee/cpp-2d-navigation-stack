@@ -59,6 +59,11 @@ pose, goal, point cloud 중 필요한 입력 없음
 폐기합니다. Planner가 같은 goal의 경로를 발행하면 다시 `TRACKING`으로
 전환합니다.
 
+Global Planner는 `/map`이 갱신될 때마다 같은 goal로 재계획합니다. 이때
+`AVOIDING`/`BLOCKED` 중이면 상태와 회피 방향을 그대로 유지하고, 경로만
+새 것으로 바꿉니다. 회피 상태는 `avoidance_hold_time`과
+`safe_cycles_required`를 만족했을 때만 `TRACKING`으로 돌아갑니다.
+
 현재 회피는 완전한 Nav2 DWB/DWA 구현이 아니라, 교육용으로 단순화한
 DWA-like 선속도/각속도 샘플링입니다.
 

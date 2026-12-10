@@ -57,6 +57,31 @@ namespace rcl_scan_match_backend{
         return &shared_data_mutex_;
     }
 
+    quint64 ScanMatchBackend::requestedWorldMapRebuild() const{
+        return requested_rebuild_generation_.load();
+    }
+    quint64 ScanMatchBackend::completedWorldMapRebuild() const{
+        return completed_rebuild_generation_.load();
+    }
+    void ScanMatchBackend::completeWorldMapRebuild(quint64 generation){
+        // 재구축은 한 스레드에서 차례로 돌지만, 늦게 끝난 옛 세대가 새 세대를 덮어쓰지 않도록 최댓값만 남긴다.
+        quint64 current = completed_rebuild_generation_.load();
+        while(generation > current
+            && !completed_rebuild_generation_.compare_exchange_weak(current, generation)){
+        }
+    }
+
+    bool ScanMatchBackend::syncWorldMapRebuildState(){
+        const quint64 completed = completed_rebuild_generation_.load();
+        if(completed != seen_rebuild_generation_){
+            // 재구축된 맵으로 교체됐다. 교체 전 맵에서 채운 레퍼런스를 버리고 넓게 다시 찾는다.
+            seen_rebuild_generation_ = completed;
+            ref_cache_valid_ = false;
+            force_csm_ = true;
+        }
+        return completed >= requested_rebuild_generation_.load();
+    }
+
     void ScanMatchBackend::odomUpdate(double x, double y, double /*z*/, double /*rx*/, double /*ry*/, double rz){
         double heading = normalizeAngle(rz);
         if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(heading)){
@@ -116,8 +141,16 @@ namespace rcl_scan_match_backend{
             map_theta = normalizeAngle(map_theta + delta_theta);
         }
 
+        // local_map은 보정 전 좌표계에서 쌓인 점이다. 그대로 두면 보정 후 포즈로 쌓일 점과
+        // 섞여 다음 서브맵에 벽이 이중으로 남는다. 버리고 새로 쌓는다.
+        local_map.clearMap();
+        frame_index = 1;  // 다음 서브맵은 충분한 프레임을 다시 모은 뒤 만든다
+
         ref_cache_valid_ = false;  // rebuildMap이 world_map을 교체하므로
         force_csm_ = true;
+        // 포즈 갱신(위 lock) 뒤에 세대를 올린다. 재구축 스레드가 이 세대를 읽었다면
+        // 그 뒤에 뜨는 스냅샷에는 보정된 포즈가 반드시 들어 있다.
+        requested_rebuild_generation_.fetch_add(1);
         emit rebuildMapRequested();
     }
 
@@ -256,16 +289,21 @@ namespace rcl_scan_match_backend{
         local_map.getPos(world_x, world_y, true);
         match_ref_map_.addPos(world_x, world_y);
 
-        // world_map ref 캐시: 맵 변경 또는 0.5m 이상 이동 시에만 재계산
-        double cache_dist = std::sqrt((map_x - ref_cache_cx_) * (map_x - ref_cache_cx_) + (map_y - ref_cache_cy_) * (map_y - ref_cache_cy_));
-        if(!ref_cache_valid_ || cache_dist > 0.5){
-            std::lock_guard<std::mutex> lock(shared_data_mutex_);
-            world_map.getAdjacentPosDownsampled(RobotBasePose(map_x, map_y, map_theta), cached_world_x_, cached_world_y_, match_ref_radius_, 0.1, true);
-            ref_cache_cx_ = map_x;
-            ref_cache_cy_ = map_y;
-            ref_cache_valid_ = true;
+        // 루프 클로저 보정이 world_map에 반영될 때까지는 local_map만 기준으로 쓴다.
+        // 보정 전 world_map에 보정 후 포즈로 맞추면 벽이 어긋나 잘못 보정되거나 LOST 증거가 쌓인다.
+        // 그 사이 local_map이 비어 있으면 매칭 없이 odom 예측만 쓴다 (LOST 증거로 세지 않는다).
+        if(syncWorldMapRebuildState()){
+            // world_map ref 캐시: 맵 변경 또는 0.5m 이상 이동 시에만 재계산
+            double cache_dist = std::sqrt((map_x - ref_cache_cx_) * (map_x - ref_cache_cx_) + (map_y - ref_cache_cy_) * (map_y - ref_cache_cy_));
+            if(!ref_cache_valid_ || cache_dist > 0.5){
+                std::lock_guard<std::mutex> lock(shared_data_mutex_);
+                world_map.getAdjacentPosDownsampled(RobotBasePose(map_x, map_y, map_theta), cached_world_x_, cached_world_y_, match_ref_radius_, 0.1, true);
+                ref_cache_cx_ = map_x;
+                ref_cache_cy_ = map_y;
+                ref_cache_valid_ = true;
+            }
+            match_ref_map_.addPos(cached_world_x_, cached_world_y_);
         }
-        match_ref_map_.addPos(cached_world_x_, cached_world_y_);
         match_ref_map_.getPos(world_x, world_y);
 
         auto t_ref = std::chrono::steady_clock::now();
@@ -439,6 +477,13 @@ namespace rcl_scan_match_backend{
                 publishScanAtCurrentPose(latest_xs, latest_ys);
                 return;
             }
+        }
+
+        if(!syncWorldMapRebuildState()){
+            // 루프 클로저 보정이 world_map에 아직 반영되지 않았다. 보정된 앵커(pose graph)와
+            // 보정 전 맵을 섞어 찾지 않도록 재구축이 끝날 때까지 기다린다.
+            publishScanAtCurrentPose(latest_xs, latest_ys);
+            return;
         }
 
         localization_state_ = LocalizationState::RELOCALIZING;

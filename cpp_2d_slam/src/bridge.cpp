@@ -21,9 +21,12 @@ Bridge::Bridge(QObject* parent): QObject(parent){
 }
 
 double Bridge::normalizeAngle(double angle){
-    while(angle > M_PI) angle -= 2.0 * M_PI;
-    while(angle < -M_PI) angle += 2.0 * M_PI;
-    return angle;
+    // 2π씩 빼는 while 루프는 O(|angle|)이고 ±inf에서는 끝나지 않는다.
+    // remainder는 한 번에 [-π, π]로 보낸다. NaN/inf는 그대로 돌려 호출부의 isfinite 검사에 걸리게 한다.
+    if(!std::isfinite(angle)){
+        return angle;
+    }
+    return std::remainder(angle, 2.0 * M_PI);
 }
 
 double Bridge::interpolateAngle(double from, double to, double ratio){
@@ -210,6 +213,15 @@ bool Bridge::sampleYawLocked(double stamp, double& yaw) const{
 
 bool Bridge::samplePoseLocked(double stamp, TimedPose& pose) const{
     if(odom_history_.empty()){
+        return false;
+    }
+
+    // 기록 범위에서 멀리 벗어난 시각은 외삽하지 않고 실패로 돌린다. 마지막 두 샘플로
+    // 무제한 외삽하면 odom이 끊긴 동안의 스캔이 엉뚱한 자세로 펴지고, 시계가 다르면
+    // 각도가 수억 rad까지 커진다.
+    if(!std::isfinite(stamp)
+        || stamp < odom_history_.front().stamp - kMaxPoseExtrapolation
+        || stamp > odom_history_.back().stamp + kMaxPoseExtrapolation){
         return false;
     }
 

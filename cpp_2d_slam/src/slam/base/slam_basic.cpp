@@ -51,8 +51,11 @@ namespace rcl_slam_basic_transform{
     }
 
     double normalizeAngle(double a){
-        while (a > M_PI) a -= 2.0 * M_PI;
-        while (a < -M_PI) a += 2.0 * M_PI;
-        return a;
+        // 2π씩 빼는 while 루프는 O(|a|)이고 ±inf에서는 끝나지 않는다.
+        // remainder는 한 번에 [-π, π]로 보낸다. NaN/inf는 그대로 돌려 호출부의 isfinite 검사에 걸리게 한다.
+        if(!std::isfinite(a)){
+            return a;
+        }
+        return std::remainder(a, 2.0 * M_PI);
     }
 }

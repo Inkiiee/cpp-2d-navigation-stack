@@ -76,6 +76,14 @@ namespace rcl_scan_match_backend{
         std::vector<double> cached_world_x_, cached_world_y_;
         double ref_cache_cx_ = 0, ref_cache_cy_ = 0;
         bool ref_cache_valid_ = false;
+
+        // 루프 클로저 보정 후 world_map 재구축 세대.
+        // poseOptimized는 포즈를 즉시 보정하지만 world_map은 재구축 스레드가 나중에 교체한다.
+        // requested > completed인 동안 world_map은 아직 보정 전 좌표계이므로 매칭 기준으로 쓰지 않는다.
+        // requested는 backend 스레드가 올리고, completed는 재구축 스레드가 기록한다.
+        std::atomic<quint64> requested_rebuild_generation_{0};
+        std::atomic<quint64> completed_rebuild_generation_{0};
+        quint64 seen_rebuild_generation_ = 0;  // backend 스레드 전용
         // 매칭 기준점 반경 m (ros param match_ref_radius). 품질 평가도 이 반경 안의 스캔 점으로만 한다.
         double match_ref_radius_ = 5.0;
         // > 0 이면 품질 rmse를 짝 거리가 이 값 안인 점으로만 계산한다 (ros param quality_max_correspondence).
@@ -91,12 +99,20 @@ namespace rcl_scan_match_backend{
         rcl_map_backend::MapBackend* getWorldMap();
         rcl_map_backend::MapBackend* getLocalMap();
         std::mutex* getSharedDataMutex();
-    
+
+        // 재구축 스레드용. 스냅샷을 뜨기 전에 requested를 읽고, world_map 교체를 마친 뒤
+        // 그 값으로 complete를 호출한다. 어느 스레드에서 불러도 안전하다.
+        quint64 requestedWorldMapRebuild() const;
+        quint64 completedWorldMapRebuild() const;
+        void completeWorldMapRebuild(quint64 generation);
+
     public Q_SLOTS:
         void lidarUpdate(const ScanAxis& xs, const ScanAxis& ys);
     private:
         void processLatestScan();
         void processScan(const ScanAxis& xs, const ScanAxis& ys);
+        // 재구축 완료를 반영하고(레퍼런스 캐시 무효화), world_map이 현재 포즈 좌표계와 맞는지 돌려준다.
+        bool syncWorldMapRebuildState();
         void enterLostState();
         void processRelocalizationScan(const ScanAxis& xs, const ScanAxis& ys);
         void publishScanAtCurrentPose(const ScanAxis& xs, const ScanAxis& ys);

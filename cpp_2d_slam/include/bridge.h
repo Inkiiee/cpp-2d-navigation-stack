@@ -39,6 +39,11 @@ public:
         double bias_time_constant = 30.0;  // s
     };
 
+    // odom 기록 범위 밖으로 이 시간(s)보다 멀리 떨어진 시각의 자세는 외삽하지 않는다.
+    // 스캔 한 장(약 0.1 s)과 odom 지연을 덮기에 충분하고, odom이 끊기거나 스캔·odom의
+    // 시계가 서로 다를 때(use_sim_time 불일치 등) 수 초 이상을 외삽해 스캔을 망가뜨리는 것을 막는다.
+    static constexpr double kMaxPoseExtrapolation = 0.2;
+
     Bridge(QObject* parent=nullptr);
     virtual ~Bridge() = default;
 

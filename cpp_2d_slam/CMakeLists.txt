@@ -147,6 +147,8 @@ if(BUILD_TESTING)
     test/test_slam_threads.cpp
     test/test_latest_scan_mailbox.cpp
     test/test_gyro_yaw_fusion.cpp
+    test/test_deskew_extrapolation.cpp
+    test/test_loop_correction.cpp
   )
   target_link_libraries(test_cpp_2d_slam ${PROJECT_NAME}_core)
   set_tests_properties(test_cpp_2d_slam PROPERTIES

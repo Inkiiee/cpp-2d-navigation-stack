@@ -156,7 +156,7 @@ void StandaloneLocalController::planCallback(
   if (msg->poses.empty()) {
     has_plan_ = false;
     current_plan_.poses.clear();
-    changeState(nominalState());
+    followNominalState();
     RCLCPP_WARN(
       get_logger(), "Received an empty path; using goal-seeking fallback.");
     return;
@@ -172,10 +172,13 @@ void StandaloneLocalController::planCallback(
 
   current_plan_ = *msg;
   has_plan_ = true;
-  changeState(ControllerState::TRACKING);
+  // 전역 플래너는 /map이 올 때마다(매핑 중이면 약 2초마다) 같은 goal로 재계획한다.
+  // 여기서 매번 TRACKING으로 되돌리면 회피 중 hold time·연속 안전 cycle·회피 방향이
+  // 초기화되어 장애물 앞에서 좌우로 흔들린다. 새 goal은 goalCallback이 이미 상태를 초기화했다.
+  followNominalState();
   RCLCPP_INFO(
-    get_logger(), "Received a global path with %zu poses.",
-    current_plan_.poses.size());
+    get_logger(), "Received a global path with %zu poses (state=%s).",
+    current_plan_.poses.size(), stateName(state_));
 }
 
 void StandaloneLocalController::goalCallback(
@@ -605,6 +608,15 @@ void StandaloneLocalController::changeState(ControllerState new_state)
     new_state == ControllerState::GOAL_SEEKING)
   {
     avoidance_direction_ = 0;
+  }
+}
+
+void StandaloneLocalController::followNominalState()
+{
+  if (state_ == ControllerState::TRACKING ||
+    state_ == ControllerState::GOAL_SEEKING)
+  {
+    changeState(nominalState());
   }
 }
 

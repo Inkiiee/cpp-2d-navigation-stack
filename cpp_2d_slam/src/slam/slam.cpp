@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -54,6 +55,14 @@ namespace rcl_slam{
 
         void rebuildMap(){
             if(!backend_){
+                return;
+            }
+
+            // 스냅샷보다 먼저 세대를 읽는다. poseOptimized는 포즈를 고친 뒤 세대를 올리므로
+            // 여기서 읽은 세대까지의 보정은 아래 스냅샷에 모두 들어 있다.
+            const quint64 generation = backend_->requestedWorldMapRebuild();
+            if(generation <= backend_->completedWorldMapRebuild()){
+                // 앞선 재구축이 이미 이 요청 이후의 포즈로 맵을 만들었다 (루프 클로저가 연달아 난 경우).
                 return;
             }
 
@@ -114,17 +123,44 @@ namespace rcl_slam{
 
             rcl_map_backend::MapBackend temp_map(world_map->getResolution());
             temp_map.rebuildFromSubmaps(sensor_xs, sensor_ys, point_xs, point_ys);
+            size_t reapplied = 0;
             {
                 std::lock_guard<std::mutex> lock(*data_mutex);
                 world_map->swapMapData(temp_map);
+
+                // 스냅샷 뒤에 backend가 추가한 서브맵은 교체 전 맵에만 기록됐다.
+                // 그대로 두면 다음 재구축 전까지 맵에서 빠지므로 새 맵에 다시 반영한다.
+                // backend는 서브맵과 포즈를 같은 lock 안에서 함께 추가하므로 둘의 개수는 맞는다.
+                const size_t latest = std::min(pose_graph->getPoseCount(), sub_maps->size());
+                if(latest > count){
+                    const auto added_poses = pose_graph->getPoseSnapshot(
+                        static_cast<int>(count), static_cast<int>(latest));
+                    for(size_t k = 0; k < added_poses.size(); ++k){
+                        const auto& sm = (*sub_maps)[count + k];
+                        const auto& pose = added_poses[k];
+                        std::vector<double> xs(sm.x.begin(), sm.x.end());
+                        std::vector<double> ys(sm.y.begin(), sm.y.end());
+                        rotationAndTranslation(pose.tx, pose.ty, pose.theta, xs, ys);
+                        const double ct = std::cos(pose.theta);
+                        const double st = std::sin(pose.theta);
+                        world_map->updateOccupancyMap(
+                            ct * sm.sensor_x - st * sm.sensor_y + pose.tx,
+                            st * sm.sensor_x + ct * sm.sensor_y + pose.ty,
+                            xs, ys);
+                    }
+                    reapplied = added_poses.size();
+                }
             }
+            // 교체가 끝난 뒤에 알린다. backend는 이 값을 본 다음부터 world_map을 매칭 기준으로 다시 쓴다.
+            backend_->completeWorldMapRebuild(generation);
             auto t3 = std::chrono::steady_clock::now();
 
             const auto snapshot_us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
             const auto transform_us = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count();
             const auto map_us = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count();
             const auto total_us = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t0).count();
-            qDebug() << "[TIMING rebuildMap] submaps=" << count
+            qDebug() << "[TIMING rebuildMap] generation=" << generation
+                     << " submaps=" << count << " reapplied=" << reapplied
                      << " snapshot=" << snapshot_us << "us transform=" << transform_us
                      << "us mapUpdate=" << map_us << "us total=" << total_us << "us ("
                      << total_us / 1000 << "ms)";

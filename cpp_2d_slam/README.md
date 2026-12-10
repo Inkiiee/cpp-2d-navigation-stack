@@ -451,15 +451,23 @@ Qt 위젯 기반 디버그 시각화 계층이다.
 
 -> 현재 추정 pose도 delta 적용
 
--> `rebuildMapRequested` emit
+-> local map 비움 (보정 전 좌표계의 점이 다음 submap에 섞이지 않게)
+
+-> 재구축 세대(requested) 증가 후 `rebuildMapRequested` emit
+
+-> 재구축이 끝날 때까지 world map은 매칭 기준에서 빼고 local map만 쓴다
 
 `MapRebuildWorker::rebuildMap`
 
--> world map clear
+-> requested 세대를 먼저 읽고, 이미 그 세대까지 끝났으면 건너뜀
 
 -> 모든 submap을 최적화된 pose에 맞춰 다시 world 좌표로 투영
 
--> occupancy map 재생성
+-> occupancy map 재생성 후 world map과 교체
+
+-> 스냅샷 이후 backend가 추가한 submap을 새 맵에 다시 반영
+
+-> completed 세대 기록 → backend가 reference cache를 버리고 world map을 다시 사용
 
 
 ## 현재 scan matching 구현 특징
