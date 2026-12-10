@@ -146,10 +146,11 @@ namespace rcl_scan_match_backend{
             std::size_t count = 0;
         };
         const double inverse = 1.0 / voxel;
-        std::unordered_map<std::pair<int, int>, std::size_t, rcl_slam_basic_type::PairHash> slot_of;
-        std::vector<Accumulator> slots;
-        slot_of.reserve(count);
-        slots.reserve(count);
+        // Qt가 slots를 키워드 매크로로 정의하므로(빈 문자열로 바뀐다) 변수 이름으로 쓰지 않는다.
+        std::unordered_map<std::pair<int, int>, std::size_t, rcl_slam_basic_type::PairHash> bucket_of;
+        std::vector<Accumulator> buckets;
+        bucket_of.reserve(count);
+        buckets.reserve(count);
         for(std::size_t i = 0; i < count; ++i){
             if(!std::isfinite(xs[i]) || !std::isfinite(ys[i])){
                 continue;
@@ -157,23 +158,23 @@ namespace rcl_scan_match_backend{
             const std::pair<int, int> key{
                 static_cast<int>(std::floor(xs[i] * inverse)),
                 static_cast<int>(std::floor(ys[i] * inverse))};
-            const auto [it, inserted] = slot_of.emplace(key, slots.size());
+            const auto [it, inserted] = bucket_of.emplace(key, buckets.size());
             if(inserted){
-                slots.emplace_back();
+                buckets.emplace_back();
             }
-            Accumulator& slot = slots[it->second];
-            slot.sum_x += xs[i];
-            slot.sum_y += ys[i];
-            ++slot.count;
+            Accumulator& bucket = buckets[it->second];
+            bucket.sum_x += xs[i];
+            bucket.sum_y += ys[i];
+            ++bucket.count;
         }
 
         ScanAxis result_x;
         ScanAxis result_y;
-        result_x.reserve(slots.size());
-        result_y.reserve(slots.size());
-        for(const auto& slot : slots){
-            result_x.push_back(slot.sum_x / static_cast<double>(slot.count));
-            result_y.push_back(slot.sum_y / static_cast<double>(slot.count));
+        result_x.reserve(buckets.size());
+        result_y.reserve(buckets.size());
+        for(const auto& bucket : buckets){
+            result_x.push_back(bucket.sum_x / static_cast<double>(bucket.count));
+            result_y.push_back(bucket.sum_y / static_cast<double>(bucket.count));
         }
         out_x.swap(result_x);
         out_y.swap(result_y);
