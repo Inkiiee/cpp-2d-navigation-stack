@@ -204,14 +204,19 @@ scan 수신
 
 ```
 occupied_ratio = hit_count / (hit_count + miss_count)
-static = (occupied_ratio >= 0.55)
+static = (hit_count + miss_count >= 3) && (occupied_ratio >= 0.7)
 ```
+
+스캔 매칭 레퍼런스(`static_only`)와 `/map`(`getOccupancyGridData`)이 같은 기준
+(`kMinObservationCount`, `kOccupiedRatioThreshold`)을 쓴다.
 
 ### 5.3 Ray Tracing 규칙
 
 - hit 셀에서는 miss를 찍지 않음
-- 기존 장애물(hit ≥ 3)을 관통하는 ray는 중단
-- hit/miss 각각 상한 20으로 최근 관측에 비중
+- 기존 장애물(hit ≥ `kRayStopHitCount` = 3)을 만나면 ray 중단
+- hit/miss 각각 상한 20(`kMaxHitCount`, `kMaxMissCount`)으로 최근 관측에 비중
+- 증분 갱신(`updateOccupancyMap`)과 재구성(`rebuildFromSubmaps`)이 같은 상수를 쓴다.
+  같은 submap과 pose를 넣으면 두 경로가 같은 맵을 만든다(`test_occupancy_rebuild`).
 
 ### 5.4 맵 재구성 최적화
 
@@ -245,7 +250,9 @@ hash map 대신 배열을 사용해 O(1) 셀 접근을 달성하고, 마지막�
 |----------|-----|
 | `kOptimizeEveryNLoopEdges` | 2 |
 
-loop edge가 2개 누적될 때마다 `loopOptimize()` 실행.
+loop edge가 2개 누적될 때마다 `loopOptimize()` 실행. 앞선 보정을 backend가 아직
+반영하지 않았으면(`poseCorrectionApplied` 전) edge를 보류했다가 반영 직후 실행한다.
+보정 기준 노드는 `loopOptimize`가 lock 안에서 정한 마지막 최적화 노드(`OptimizationAnchor`)다.
 
 
 ## 7. Pose Graph (`PoseGraph`)
@@ -366,3 +373,4 @@ world 좌표 → pixel 좌표 변환 (`worldToPixel`):
 | ScanMatchBackend | subMapUpdated | LoopDetecter | detectLoop | Queued |
 | ScanMatchBackend | rebuildMapRequested | MapRebuildWorker | rebuildMap | Queued |
 | LoopDetecter | optimizedPoseUpdated | ScanMatchBackend | poseOptimized | Queued |
+| ScanMatchBackend | poseCorrectionApplied | LoopDetecter | poseCorrectionApplied | Queued |

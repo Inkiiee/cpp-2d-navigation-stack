@@ -239,6 +239,13 @@ namespace rcl_slam{
         );
         QObject::connect(
             backend,
+            &ScanMatchBackend::poseCorrectionApplied,
+            loop_detecter,
+            &LoopDetecter::poseCorrectionApplied,
+            Qt::QueuedConnection
+        );
+        QObject::connect(
+            backend,
             &ScanMatchBackend::subMapUpdated,
             loop_detecter,
             &LoopDetecter::detectLoop,

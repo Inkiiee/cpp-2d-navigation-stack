@@ -58,6 +58,15 @@ namespace{
             && edge.info_theta > 0.0;
     }
 
+    void fillAnchor(rcl_pose_graph_type::OptimizationAnchor* anchor, int index, const Node& before, const Node& after){
+        if(!anchor){
+            return;
+        }
+        anchor->index = index;
+        anchor->before = before;
+        anchor->after = after;
+    }
+
     bool isValidEdge(const Edge& edge, std::size_t pose_count){
         return edge.from >= 0
             && edge.to >= 0
@@ -182,10 +191,18 @@ namespace rcl_pose_graph{
         return errorComputeUnlocked(edge);
     }
 
-    bool PoseGraph::loopOptimize(int iter, double epsilon){
+    bool PoseGraph::loopOptimize(int iter, double epsilon, OptimizationAnchor* anchor){
+        if(anchor){
+            *anchor = OptimizationAnchor{};
+        }
+        // 노드 수와 anchor를 이 lock 안에서 정해야 한다. 밖에서 미리 마지막 index를 읽으면
+        // 그 사이 추가된 노드까지 최적화된 뒤 poseOptimized가 delta를 한 번 더 적용한다.
         std::lock_guard<std::mutex> lock(mutex_);
         const int pose_count = static_cast<int>(pose_history.size());
         if(pose_count <= 1){
+            if(pose_count == 1){
+                fillAnchor(anchor, 0, pose_history[0], pose_history[0]);
+            }
             return true;
         }
         if(iter <= 0 || !std::isfinite(epsilon) || epsilon <= 0.0 || edges.empty()){
@@ -277,7 +294,9 @@ namespace rcl_pose_graph{
             }
             optimized_poses[i] = optimized;
         }
+        const Node last_before = pose_history[pose_count - 1];
         pose_history = std::move(optimized_poses);
+        fillAnchor(anchor, pose_count - 1, last_before, pose_history[pose_count - 1]);
         return true;
 #else
         const std::vector<Node> original_poses = pose_history;
@@ -401,6 +420,7 @@ namespace rcl_pose_graph{
                 break;
             }
         }
+        fillAnchor(anchor, pose_count - 1, original_poses[pose_count - 1], pose_history[pose_count - 1]);
         return true;
 #endif
     }

@@ -131,6 +131,9 @@ namespace rcl_scan_match_backend{
         void scanUpdated(const ScanAxis& xs, const ScanAxis& ys);
     Q_SIGNALS:
         void rebuildMapRequested();
+    Q_SIGNALS:
+        // poseOptimized가 보정을 반영했다. LoopDetecter는 이 신호를 받을 때까지 다음 최적화를 미룬다.
+        void poseCorrectionApplied();
     };
 }
 

@@ -31,9 +31,13 @@ Global `/map`이 아직 없어 `/plan`이 나오지 않는 동안에는 `/goal_p
 2. 매 point cloud마다 로봇 중심 rolling costmap을 새로 만듭니다.
 3. scan endpoint를 `robot_radius + safety_margin`만큼 inflation합니다.
 4. global path의 lookahead point를 `/slam_pose`로 로봇 좌표에 변환합니다.
+   최근접점은 지난 진행 지점부터 `path_search_distance`(기본 1.0 m) 경로 길이
+   안에서만 찾고, 진행 지점은 앞으로만 움직입니다. 경로가 U자로 되돌아오거나
+   교차해도 다른 구간으로 건너뛰지 않습니다. 새 `/plan`이 오면 처음부터 다시 셉니다.
 5. Pure Pursuit로 기본 속도를 계산합니다.
 6. 충돌 시 선속도와 각속도를 함께 샘플링합니다.
-7. 전체 global path 거리와 trajectory 전체의 최소 장애물 여유를 평가합니다.
+7. 진행 지점 앞쪽 global path 구간까지의 거리와 trajectory 전체의 최소 장애물
+   여유를 평가합니다.
 8. `TRACKING`, `GOAL_SEEKING`, `AVOIDING`, `BLOCKED` 상태로 동작합니다.
 9. direct path가 연속 여러 번 안전할 때만 원래 추종 모드로 복귀합니다.
 10. pose 또는 point cloud가 timeout되면 항상 정지합니다. timeout은 steady clock 기준

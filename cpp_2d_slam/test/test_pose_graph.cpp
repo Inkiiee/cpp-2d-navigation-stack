@@ -9,6 +9,7 @@ namespace{
     using rcl_pose_graph::PoseGraph;
     using rcl_pose_graph_type::Edge;
     using rcl_pose_graph_type::Node;
+    using rcl_pose_graph_type::OptimizationAnchor;
 
     TEST(PoseGraphTest, RejectsNonFinitePoses){
         PoseGraph graph;
@@ -102,5 +103,48 @@ namespace{
         ASSERT_EQ(poses.size(), 3U);
         EXPECT_LT(poses[2].tx, 5.0);
         EXPECT_GT(poses[2].tx, 1.5);
+    }
+
+    TEST(PoseGraphTest, ReportsLastOptimizedNodeAsAnchor){
+        PoseGraph graph;
+        graph.addPose(0.0, 0.0, 0.0);
+        graph.addPose(1.0, 0.0, 0.0);
+        graph.addPose(2.0, 0.0, 0.0);
+
+        Edge odom_01(0, 1, 25.0, 25.0, 50.0, false);
+        odom_01.set_relative_pose(Node{1.0, 0.0, 0.0});
+        graph.addEdge(odom_01);
+        Edge odom_12(1, 2, 25.0, 25.0, 50.0, false);
+        odom_12.set_relative_pose(Node{1.0, 0.0, 0.0});
+        graph.addEdge(odom_12);
+        Edge loop(0, 2, 100.0, 100.0, 100.0, true);
+        loop.set_relative_pose(Node{1.8, 0.0, 0.0});
+        graph.addEdge(loop);
+
+        OptimizationAnchor anchor;
+        ASSERT_TRUE(graph.loopOptimize(20, 1e-8, &anchor));
+
+        // anchor는 이번 최적화에 들어간 마지막 노드와 그 노드의 최적화 전/후 포즈다.
+        // backend는 이 before→after 변환을 anchor 뒤에 추가된 노드와 현재 포즈에만 적용한다.
+        ASSERT_EQ(anchor.index, 2);
+        EXPECT_DOUBLE_EQ(anchor.before.tx, 2.0);
+        EXPECT_DOUBLE_EQ(anchor.before.ty, 0.0);
+        const auto optimized = graph.getPose(2);
+        EXPECT_DOUBLE_EQ(anchor.after.tx, optimized.tx);
+        EXPECT_DOUBLE_EQ(anchor.after.ty, optimized.ty);
+        EXPECT_DOUBLE_EQ(anchor.after.theta, optimized.theta);
+        EXPECT_LT(anchor.after.tx, 2.0 - 1e-3);
+    }
+
+    TEST(PoseGraphTest, AnchorIsClearedWhenOptimizationFails){
+        PoseGraph graph;
+        graph.addPose(0.0, 0.0, 0.0);
+        graph.addPose(1.0, 0.0, 0.0);
+        graph.addEdge(0, 1, 1.0, 1.0, 1.0, false);
+
+        OptimizationAnchor anchor;
+        anchor.index = 7;
+        EXPECT_FALSE(graph.loopOptimize(0, 1e-6, &anchor));
+        EXPECT_EQ(anchor.index, -1);
     }
 }

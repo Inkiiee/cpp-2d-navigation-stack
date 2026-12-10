@@ -97,6 +97,7 @@ graph LR
     SMB -- rebuildMapRequested --> MR
 
     LD -- optimizedPoseUpdated --> SMB
+    SMB -- poseCorrectionApplied --> LD
     MR -- rebuildMap --> SMB
 ```
 
@@ -188,10 +189,19 @@ flowchart TD
     I -- Yes --> J[loop edge 추가]
     J --> K{누적 edge >= 2?}
     K -- No --> Z
-    K -- Yes --> L[loopOptimize]
-    L --> M[delta 계산]
+    K -- Yes --> P{앞선 보정 반영됨?}
+    P -- No --> Q[edge 보류, poseCorrectionApplied 때 최적화]
+    P -- Yes --> L[loopOptimize]
+    L --> M[마지막 최적화 노드 anchor의 전/후로 delta 계산]
     M --> N[emit optimizedPoseUpdated]
 ```
+
+`loopOptimize`는 최적화할 노드 수와 마지막 노드(anchor)의 전/후 포즈를 pose graph
+lock 안에서 정한다. 최적화 중에는 `addPose`가 기다리므로 anchor 뒤의 노드는 모두
+최적화 뒤 보정 전 좌표계로 추가된 노드이고, `poseOptimized`는 그 노드들과 현재
+포즈에만 delta를 적용한다. backend가 보정을 반영하고 `poseCorrectionApplied`를 보내기
+전에는 다음 최적화를 미룬다. 겹치면 앞선 delta가 이미 최적화된 노드에 한 번 더
+적용되기 때문이다.
 
 <img width="887" height="823" alt="슬램" src="https://github.com/user-attachments/assets/df08429a-0dd7-406e-8b4c-fc563d1885f6" />
 
@@ -450,21 +460,23 @@ Qt 위젯 기반 디버그 시각화 계층이다.
 
 -> loop edge 추가
 
--> 조건 만족 시 `loopOptimize()`
+-> 조건 만족 시 `loopOptimize()` (앞선 보정이 반영되기 전이면 `poseCorrectionApplied`까지 미룸)
 
--> `optimizedPoseUpdated(index, delta)` emit
+-> `optimizedPoseUpdated(index, delta)` emit. index는 최적화한 마지막 노드
 
 ### 5. map rebuild
 
 `ScanMatchBackend::poseOptimized`
 
--> 최적화 이후 새 pose들에 delta 전파
+-> index 뒤의 pose들(최적화가 끝난 뒤 추가된 노드)에 delta 전파
 
 -> 현재 추정 pose도 delta 적용
 
 -> local map 비움 (보정 전 좌표계의 점이 다음 submap에 섞이지 않게)
 
 -> 재구축 세대(requested) 증가 후 `rebuildMapRequested` emit
+
+-> `poseCorrectionApplied` emit (LoopDetecter가 미뤄 둔 최적화를 이어서 실행)
 
 -> 재구축이 끝날 때까지 world map은 매칭 기준에서 빼고 local map만 쓴다
 

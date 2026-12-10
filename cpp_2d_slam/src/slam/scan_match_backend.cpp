@@ -117,6 +117,9 @@ namespace rcl_scan_match_backend{
     void ScanMatchBackend::poseOptimized(int index, const Eigen::Matrix3d& delta){
         double delta_theta = std::atan2(delta(1, 0), delta(0, 0));
 
+        // index는 loopOptimize가 최적화한 마지막 노드다. 그 뒤 노드는 최적화가 끝난 뒤
+        // 보정 전 좌표계로 추가된 것이므로 delta로 옮긴다. 노드 추가도 이 backend thread에서만
+        // 하므로 스냅샷과 setPoses 사이에 노드가 끼어들지 않는다.
         // 1) 스냅샷 읽기 (짧은 lock)
         auto snapshot = pose_graph.getPoseSnapshot(index + 1, static_cast<int>(pose_graph.getPoseCount()));
 
@@ -152,6 +155,7 @@ namespace rcl_scan_match_backend{
         // 그 뒤에 뜨는 스냅샷에는 보정된 포즈가 반드시 들어 있다.
         requested_rebuild_generation_.fetch_add(1);
         emit rebuildMapRequested();
+        emit poseCorrectionApplied();
     }
 
     double preciouse(double val, int num){

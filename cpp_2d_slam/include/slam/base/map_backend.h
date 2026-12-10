@@ -38,6 +38,14 @@ namespace rcl_map_backend{
         // 전역 플래너는 자유 공간으로 보게 된다.
         static constexpr int kMinObservationCount = 3;
         static constexpr double kOccupiedRatioThreshold = 0.7;
+        // 셀별 hit/miss 누적 상한. 상한이 있어야 최근 관측이 비중을 갖는다.
+        static constexpr int kMaxHitCount = 20;
+        static constexpr int kMaxMissCount = 20;
+        // free ray는 hit가 이 수 이상인 셀에서 멈춘다(벽 뒤에 miss를 찍지 않고, 비스듬히
+        // 스치는 ray가 벽을 깎지 않게). 증분 갱신(updateOccupancyMap)과 루프 클로저 뒤
+        // 재구축(rebuildFromSubmaps)이 같은 값을 써야 한다. 다르면 같은 포즈로 다시 만들어도
+        // 맵이 달라져, 루프 클로저 때마다 /map과 매칭 레퍼런스의 성격이 바뀐다.
+        static constexpr int kRayStopHitCount = 3;
 
         double pos_r;
         size_t frame_index = 0;

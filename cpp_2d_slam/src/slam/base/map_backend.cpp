@@ -45,9 +45,6 @@ namespace rcl_map_backend{
         int x1 = target.first;
         int y1 = target.second;
 
-        constexpr int kMaxMiss = 20;
-        constexpr int kOccupiedThreshold = 5; // hit이 이 이상이면 이미 장애물 → miss 안 찍음
-
         int dx = std::abs(x1 - x0);
         int dy = std::abs(y1 - y0);
         int sx = (x0 < x1) ? 1 : -1;
@@ -58,13 +55,13 @@ namespace rcl_map_backend{
             weight_map_index_type current = {x0, y0};
             if(current != origin && hit_cells.find(current) == hit_cells.end()){
                 auto it = wm.find(current);
-                if(it != wm.end() && it->second.hit_count >= kOccupiedThreshold){
+                if(it != wm.end() && it->second.hit_count >= kRayStopHitCount){
                     // 이미 장애물로 확인된 셀 → ray가 관통할 수 없음 → ray 중단
                     break;
                 }
                 touchWeightCell(current);
                 Weight& w = wm[current];
-                if(w.miss_count < kMaxMiss) w.miss_count += 1;
+                if(w.miss_count < kMaxMissCount) w.miss_count += 1;
             }
 
             int err2 = 2 * err;
@@ -84,8 +81,6 @@ namespace rcl_map_backend{
         hit_cells.reserve(x.size());
         weight_map_index_type origin = get_map_index(sensor_x, sensor_y);
 
-        constexpr int kMaxCount = 20;  // hit/miss 상한 → 최근 관측에 비중
-
         for(size_t i=0; i<x.size(); i++){
             weight_map_index_type index = get_map_index(x[i], y[i]);
             hit_cells.insert(index);
@@ -95,7 +90,7 @@ namespace rcl_map_backend{
         for(const auto& index : hit_cells){
             touchWeightCell(index);
             Weight& w = wm[index];
-            if(w.hit_count < kMaxCount) w.hit_count += 1;
+            if(w.hit_count < kMaxHitCount) w.hit_count += 1;
             w.last_seen_frame = frame_index;
             markFreeRay(origin, index, hit_cells);
         }
@@ -219,9 +214,8 @@ namespace rcl_map_backend{
         std::vector<uint8_t> miss_grid(grid_size, 0);
         std::vector<uint8_t> is_hit(grid_size, 0);  // 서브맵 단위 hit 마커
 
-        constexpr uint8_t kMaxCount = 20;
-        constexpr uint8_t kMaxMiss = 20;
-        constexpr uint8_t kOccThresh = 3;
+        // 상한과 ray 중단 기준은 증분 갱신(updateOccupancyMap)과 같은 클래스 상수를 쓴다.
+        static_assert(kMaxHitCount <= 255 && kMaxMissCount <= 255, "counts are stored in uint8_t grids");
 
         // 3) 서브맵별 처리
         std::vector<std::pair<int,int>> hit_cells;  // is_hit 클리어용 인덱스 저장
@@ -242,7 +236,7 @@ namespace rcl_map_backend{
                 if(!is_hit[idx]){
                     is_hit[idx] = 1;
                     hit_cells.emplace_back(gx, gy);
-                    if(hit_grid[idx] < kMaxCount) hit_grid[idx]++;
+                    if(hit_grid[idx] < kMaxHitCount) hit_grid[idx]++;
                 }
             }
 
@@ -260,10 +254,10 @@ namespace rcl_map_backend{
                             size_t ci = static_cast<size_t>(ly) * W + lx;
                             if(is_hit[ci]){
                                 // hit 셀은 건너뜀
-                            } else if(hit_grid[ci] >= kOccThresh){
+                            } else if(hit_grid[ci] >= kRayStopHitCount){
                                 break;  // 이미 장애물 → ray 중단
                             } else {
-                                if(miss_grid[ci] < kMaxMiss) miss_grid[ci]++;
+                                if(miss_grid[ci] < kMaxMissCount) miss_grid[ci]++;
                             }
                         }
                     }

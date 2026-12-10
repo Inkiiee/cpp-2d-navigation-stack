@@ -46,6 +46,51 @@ namespace rcl_loop_detecter{
         return new_mat * old_mat.inverse();
     }
 
+    bool LoopDetecter::optimizePendingLoops(){
+        if(correction_in_flight_){
+            qDebug() << "Loop optimization deferred: previous correction not applied yet, pending edges"
+                     << pending_loop_edges_;
+            return false;
+        }
+
+        // loopOptimize는 shared_data_mutex 밖에서 실행한다. PoseGraph 내부 mutex_만 쓰므로
+        // lidarUpdate의 다른 구간은 막히지 않는다. 기준 노드(anchor)는 loopOptimize가
+        // 같은 lock 안에서 정하므로, 그 뒤의 노드는 모두 최적화 뒤에 추가된 보정 전 노드다.
+        OptimizationAnchor anchor;
+        auto t_opt0 = std::chrono::steady_clock::now();
+        const bool optimization_succeeded = pose_graph->loopOptimize(20, 1e-6, &anchor);
+        auto t_opt1 = std::chrono::steady_clock::now();
+
+        auto us_opt = std::chrono::duration_cast<std::chrono::microseconds>(t_opt1 - t_opt0).count();
+        qDebug() << "[TIMING loopOptimize] poses=" << anchor.index + 1
+                 << " time=" << us_opt << "us (" << us_opt / 1000 << "ms)";
+
+        if(!optimization_succeeded){
+            qWarning() << "Pose graph optimization failed; existing poses were preserved";
+            return true;
+        }
+
+        pending_loop_edges_ = 0;
+        if(anchor.index < 0){
+            return true;
+        }
+        const Eigen::Matrix3d delta = calDeltaTransform(anchor.before, anchor.after);
+        if(!delta.allFinite()){
+            qWarning() << "Pose graph produced a non-finite correction; update ignored";
+            return true;
+        }
+        correction_in_flight_ = true;
+        emit optimizedPoseUpdated(anchor.index, delta);
+        return true;
+    }
+
+    void LoopDetecter::poseCorrectionApplied(){
+        correction_in_flight_ = false;
+        if(pose_graph && pending_loop_edges_ >= kOptimizeEveryNLoopEdges){
+            optimizePendingLoops();
+        }
+    }
+
     void LoopDetecter::detectLoop(size_t current_index){
         // 최신 요청 인덱스 갱신
         latest_requested_index_.store(current_index, std::memory_order_relaxed);
@@ -163,8 +208,6 @@ namespace rcl_loop_detecter{
                     && avg_score > kMinLoopAvgScore
                     && alignment.inlier_ratio > kMinLoopInlierRatio){
                     bool should_optimize = false;
-                    int last_node_index = -1;
-                    Node old_node;
                     {
                         std::lock_guard<std::mutex> lock(*shared_data_mutex);
 
@@ -193,39 +236,10 @@ namespace rcl_loop_detecter{
                         should_optimize = (pending_loop_edges_ >= kOptimizeEveryNLoopEdges);
                     }
 
-                    if(should_optimize){
-                        // loopOptimize를 shared_data_mutex 밖에서 실행
-                        // PoseGraph 내부 mutex_만 사용 → lidarUpdate의 다른 구간은 블록되지 않음
-                        {
-                            std::lock_guard<std::mutex> lock(*shared_data_mutex);
-                            last_node_index = pose_graph->getPoseCount() - 1;
-                            old_node = pose_graph->getPose(last_node_index);
-                        }
-
-                        auto t_opt0 = std::chrono::steady_clock::now();
-                        const bool optimization_succeeded = pose_graph->loopOptimize();
-                        auto t_opt1 = std::chrono::steady_clock::now();
-
-                        auto us_opt = std::chrono::duration_cast<std::chrono::microseconds>(t_opt1 - t_opt0).count();
-                        qDebug() << "[TIMING loopOptimize] poses=" << pose_graph->getPoseCount()
-                                 << " time=" << us_opt << "us (" << us_opt / 1000 << "ms)";
-
-                        if(optimization_succeeded){
-                            pending_loop_edges_ = 0;
-                            Node new_node = pose_graph->getPose(last_node_index);
-                            Eigen::Matrix3d delta = calDeltaTransform(old_node, new_node);
-                            if(delta.allFinite()){
-                                emit optimizedPoseUpdated(last_node_index, delta);
-                            }else{
-                                qWarning() << "Pose graph produced a non-finite correction; update ignored";
-                            }
-                        }else{
-                            qWarning() << "Pose graph optimization failed; existing poses were preserved";
-                        }
-                    }
+                    const bool optimized = should_optimize && optimizePendingLoops();
 
                     qDebug()<<"Loop closure detected between pose "<<current_index<<" and pose "<<candidate_index
-                            <<" candidates "<<candidates.size()<<" optimized "<<should_optimize;
+                            <<" candidates "<<candidates.size()<<" optimized "<<optimized;
                     break;
                 }
             }

@@ -2,6 +2,7 @@
 #define LOCAL_CONTROLLER__STANDALONE_LOCAL_CONTROLLER_H_
 
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -56,6 +57,8 @@ private:
   double goal_position_tolerance_ = 0.1;
   double goal_yaw_tolerance_ = 0.15;
   double plan_goal_match_tolerance_ = 0.75;
+  // 최근접점을 찾을 때 진행 지점부터 앞으로 이 경로 길이까지만 본다.
+  double path_search_distance_ = 1.0;
 
   // 센서 안전 정지와 미래 궤적 시뮬레이션 파라미터.
   double pose_timeout_ = 0.5;
@@ -83,6 +86,10 @@ private:
 
   // 가장 최근에 받은 global path, map 기준 pose, robot 기준 costmap.
   nav_msgs::msg::Path current_plan_;
+  // current_plan_에서 로봇이 지나온 진행 지점(최근접점). 새 plan마다 0으로 되돌리고
+  // 그 뒤로는 앞으로만 움직인다. 회피 점수의 경로 거리는 [진행 지점, reference_end) 구간만 쓴다.
+  size_t plan_progress_index_ = 0;
+  size_t plan_reference_end_ = 0;
   geometry_msgs::msg::PoseStamped current_goal_;
   geometry_msgs::msg::PoseWithCovarianceStamped current_pose_;
   std::unique_ptr<LocalCostmap> local_costmap_;
@@ -115,6 +122,12 @@ private:
 
   // Pure Pursuit 기본 속도를 계산한 뒤 충돌 회피 결과를 반환한다.
   geometry_msgs::msg::Twist computeVelocityCommand();
+
+  // 진행 지점을 앞으로만 갱신하고 lookahead 목표점의 index를 반환한다.
+  // 전체 경로에서 최근접점을 찾으면, 경로가 되돌아오거나 교차할 때 뒤쪽 구간으로
+  // 건너뛰어 lookahead가 엉뚱한 곳을 가리킨다.
+  size_t updatePlanProgress(double robot_x, double robot_y);
+  void resetPlanProgress();
 
   // 선속도와 각속도를 함께 샘플링하고 가장 점수가 낮은 궤적을 고른다.
   bool findBestAvoidanceCommand(

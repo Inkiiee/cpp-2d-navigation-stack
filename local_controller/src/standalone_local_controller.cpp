@@ -31,6 +31,8 @@ StandaloneLocalController::StandaloneLocalController()
   goal_yaw_tolerance_ = declare_parameter<double>("goal_yaw_tolerance", 0.15);
   plan_goal_match_tolerance_ =
     declare_parameter<double>("plan_goal_match_tolerance", 0.75);
+  path_search_distance_ =
+    declare_parameter<double>("path_search_distance", 1.0);
 
   // 입력 timeout, 미래 궤적, 상태 유지 파라미터.
   pose_timeout_ = declare_parameter<double>("pose_timeout", 1.5);
@@ -80,6 +82,8 @@ StandaloneLocalController::StandaloneLocalController()
   goal_position_tolerance_ = std::max(goal_position_tolerance_, 0.0);
   goal_yaw_tolerance_ = std::max(goal_yaw_tolerance_, 0.0);
   plan_goal_match_tolerance_ = std::max(plan_goal_match_tolerance_, 0.0);
+  // 검색 구간이 lookahead보다 짧으면 진행 지점이 lookahead 목표를 따라잡지 못한다.
+  path_search_distance_ = std::max(path_search_distance_, lookahead_distance_);
   pose_timeout_ = std::max(pose_timeout_, 0.0);
   scan_timeout_ = std::max(scan_timeout_, 0.0);
   prediction_horizon_ = std::max(prediction_horizon_, 0.1);
@@ -154,6 +158,7 @@ void StandaloneLocalController::planCallback(
   if (msg->poses.empty()) {
     has_plan_ = false;
     current_plan_.poses.clear();
+    resetPlanProgress();
     followNominalState();
     RCLCPP_WARN(
       get_logger(), "Received an empty path; using goal-seeking fallback.");
@@ -170,6 +175,8 @@ void StandaloneLocalController::planCallback(
 
   current_plan_ = *msg;
   has_plan_ = true;
+  // 새 plan은 로봇의 현재 위치에서 시작하므로 진행 지점을 처음으로 되돌린다.
+  resetPlanProgress();
   // 전역 플래너는 /map이 올 때마다(매핑 중이면 약 2초마다) 같은 goal로 재계획한다.
   // 여기서 매번 TRACKING으로 되돌리면 회피 중 hold time·연속 안전 cycle·회피 방향이
   // 초기화되어 장애물 앞에서 좌우로 흔들린다. 새 goal은 goalCallback이 이미 상태를 초기화했다.
@@ -190,6 +197,7 @@ void StandaloneLocalController::goalCallback(
   if (has_plan_ && !planMatchesCurrentGoal(current_plan_)) {
     has_plan_ = false;
     current_plan_.poses.clear();
+    resetPlanProgress();
   }
 
   changeState(nominalState());
@@ -298,33 +306,9 @@ StandaloneLocalController::computeVelocityCommand()
   double target_map_y = goal.position.y;
 
   if (has_plan_) {
-    // map이 있는 정상 모드: 현재 로봇과 가장 가까운 global path point를 찾는다.
-    size_t closest_index = 0;
-    double closest_distance = std::numeric_limits<double>::infinity();
-    for (size_t i = 0; i < current_plan_.poses.size(); ++i) {
-      const auto & point = current_plan_.poses[i].pose.position;
-      const double distance = std::hypot(
-        point.x - robot.position.x, point.y - robot.position.y);
-      if (distance < closest_distance) {
-        closest_distance = distance;
-        closest_index = i;
-      }
-    }
-
-    // 최근접 점부터 경로 길이를 누적하여 lookahead point를 고른다.
-    size_t target_index = closest_index;
-    double accumulated_distance = 0.0;
-    for (size_t i = closest_index + 1; i < current_plan_.poses.size(); ++i) {
-      const auto & previous = current_plan_.poses[i - 1].pose.position;
-      const auto & current = current_plan_.poses[i].pose.position;
-      accumulated_distance += std::hypot(
-        current.x - previous.x, current.y - previous.y);
-      target_index = i;
-      if (accumulated_distance >= lookahead_distance_) {
-        break;
-      }
-    }
-
+    // map이 있는 정상 모드: 진행 지점 앞쪽에서 최근접점을 찾고 lookahead point를 고른다.
+    const size_t target_index =
+      updatePlanProgress(robot.position.x, robot.position.y);
     target_map_x = current_plan_.poses[target_index].pose.position.x;
     target_map_y = current_plan_.poses[target_index].pose.position.y;
   }
@@ -532,14 +516,84 @@ bool StandaloneLocalController::trajectoryCollides(
   return evaluateTrajectory(linear, angular).collision;
 }
 
+void StandaloneLocalController::resetPlanProgress()
+{
+  plan_progress_index_ = 0;
+  plan_reference_end_ = 0;
+}
+
+size_t StandaloneLocalController::updatePlanProgress(
+  double robot_x, double robot_y)
+{
+  const auto & poses = current_plan_.poses;
+  const auto segment_length = [&poses](size_t i) {
+      const auto & previous = poses[i - 1].pose.position;
+      const auto & current = poses[i].pose.position;
+      return std::hypot(current.x - previous.x, current.y - previous.y);
+    };
+
+  // 1) 진행 지점부터 path_search_distance 경로 길이 안에서만 최근접점을 찾는다.
+  //    진행 지점은 뒤로 가지 않는다. 경로가 U자로 되돌아오거나 자기 자신과 교차해도
+  //    아직 가지 않은 뒤쪽 구간이나 이미 지난 구간으로 건너뛰지 않는다.
+  const size_t begin = std::min(plan_progress_index_, poses.size() - 1);
+  size_t closest_index = begin;
+  double closest_distance = std::numeric_limits<double>::infinity();
+  double searched_length = 0.0;
+  for (size_t i = begin; i < poses.size(); ++i) {
+    if (i > begin) {
+      searched_length += segment_length(i);
+      if (searched_length > path_search_distance_) {
+        break;
+      }
+    }
+    const auto & point = poses[i].pose.position;
+    const double distance = std::hypot(point.x - robot_x, point.y - robot_y);
+    if (distance < closest_distance) {
+      closest_distance = distance;
+      closest_index = i;
+    }
+  }
+  plan_progress_index_ = closest_index;
+
+  // 2) 최근접 점부터 경로 길이를 누적하여 lookahead point를 고른다.
+  size_t target_index = closest_index;
+  double accumulated_distance = 0.0;
+  for (size_t i = closest_index + 1; i < poses.size(); ++i) {
+    accumulated_distance += segment_length(i);
+    target_index = i;
+    if (accumulated_distance >= lookahead_distance_) {
+      break;
+    }
+  }
+
+  // 3) 회피 점수에 쓸 reference 구간: 진행 지점부터 path_search_distance까지,
+  //    최소한 lookahead 목표점까지는 포함한다.
+  size_t reference_end = closest_index + 1;
+  double reference_length = 0.0;
+  for (size_t i = closest_index + 1; i < poses.size(); ++i) {
+    reference_length += segment_length(i);
+    if (reference_length > path_search_distance_) {
+      break;
+    }
+    reference_end = i + 1;
+  }
+  plan_reference_end_ = std::max(reference_end, target_index + 1);
+  return target_index;
+}
+
 double StandaloneLocalController::distanceToReference(
   double robot_x, double robot_y) const
 {
-  if (has_plan_) {
+  if (has_plan_ && !current_plan_.poses.empty()) {
+    // 전체 경로가 아니라 진행 지점 앞쪽 구간만 reference로 쓴다. 경로가 되돌아와
+    // 지나가는 뒤쪽 구간에 가까운 후보가 낮은 점수를 받지 않도록 한다.
+    const size_t size = current_plan_.poses.size();
+    const size_t begin = std::min(plan_progress_index_, size - 1);
+    const size_t end = std::clamp(plan_reference_end_, begin + 1, size);
     double minimum = std::numeric_limits<double>::infinity();
-    for (const auto & pose : current_plan_.poses) {
-      const auto point = transformMapPointToRobot(
-        pose.pose.position.x, pose.pose.position.y);
+    for (size_t i = begin; i < end; ++i) {
+      const auto & position = current_plan_.poses[i].pose.position;
+      const auto point = transformMapPointToRobot(position.x, position.y);
       minimum = std::min(
         minimum, std::hypot(point.first - robot_x, point.second - robot_y));
     }

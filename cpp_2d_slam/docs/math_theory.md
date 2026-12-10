@@ -399,9 +399,9 @@ $$
 P(\text{occupied}) \approx \frac{\text{hit\_count}}{\text{hit\_count} + \text{miss\_count}}
 $$
 
-Static 셀 판정: $P(\text{occupied}) \geq 0.55$
+Static 셀 판정: $\text{hit\_count} + \text{miss\_count} \geq 3$ 이고 $P(\text{occupied}) \geq 0.7$
 
-상한값(kMaxCount=20)으로 최근 관측에 더 높은 비중을 부여한다.
+상한값(kMaxHitCount = kMaxMissCount = 20)으로 최근 관측에 더 높은 비중을 부여한다.
 
 ### 8.3 Bresenham 직선 알고리즘 (Ray Tracing)
 

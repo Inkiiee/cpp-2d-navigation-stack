@@ -23,6 +23,16 @@ namespace rcl_pose_graph_type{
         Edge(int f, int t, double itx, double ity, double itheta, bool loop=false);
         void set_relative_pose(const Node& n);
     };
+
+    // loopOptimize가 최적화한 마지막 노드와 그 노드의 최적화 전/후 포즈.
+    // 최적화하는 동안 addPose는 같은 mutex에서 기다리므로, index 뒤의 노드는 모두
+    // 최적화가 끝난 뒤에 보정 전 좌표계로 추가된 노드다. 그 노드들과 현재 로봇 포즈만
+    // before→after 변환으로 옮기면 된다.
+    struct OptimizationAnchor{
+        int index = -1;
+        Node before;
+        Node after;
+    };
 }
 
 namespace rcl_pose_graph{
@@ -51,7 +61,9 @@ namespace rcl_pose_graph{
 
         // Pose graph optimization 관련 함수들
         Eigen::Vector3d errorCompute(const rcl_pose_graph_type::Edge& edge) const;
-        bool loopOptimize(int iter=20, double epsilon=1e-6);
+        // anchor를 주면 성공 시 최적화한 마지막 노드(OptimizationAnchor 참고)를 채운다.
+        bool loopOptimize(int iter=20, double epsilon=1e-6,
+                          rcl_pose_graph_type::OptimizationAnchor* anchor=nullptr);
     };
 }
 
