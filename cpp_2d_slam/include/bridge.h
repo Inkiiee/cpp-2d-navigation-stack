@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QMetaType>
 #include <deque>
+#include <limits>
 #include <mutex>
 #include <vector>
 
@@ -71,7 +72,9 @@ public:
     std::size_t gyroSlipCount() const;
     double gyroBias() const;
 
-    void emitScanDataReceived(const ScanAxis& xs, const ScanAxis& ys);
+    // stamp는 스캔 종료 시각(초, scanEndStamp). deskew된 점이 놓인 robot_frame의 시각이다.
+    void emitScanDataReceived(const ScanAxis& xs, const ScanAxis& ys,
+                              double stamp = std::numeric_limits<double>::quiet_NaN());
     void emitPlanDataReceived(const ScanAxis& xs, const ScanAxis& ys);
     void emitOdomDataReceived(double stamp, double x, double y, double z, double rx, double ry, double rz, double rw);
     void emitImuHeadingReceived(double stamp, double rx, double ry, double rz, double rw);
@@ -79,6 +82,10 @@ public:
     // 스캔 종료 시각의 robot_frame 좌표로 돌려준다.
     bool deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, ScanAxis& ys,
                     const ScanExtrinsic& extrinsic = ScanExtrinsic{});
+    // 마지막 빔의 시각(초). deskewScan은 모든 빔을 이 시각의 robot_frame으로 옮긴다.
+    static double scanEndStamp(const sensor_msgs::msg::LaserScan& scan);
+    // stamp 시각의 odom 자세(보간, 기록 범위 밖은 kMaxPoseExtrapolation까지만 외삽). 어느 스레드에서 불러도 된다.
+    bool sampleOdomPose(double stamp, TimedPose& pose) const;
     // deskew 없이 robot_frame 좌표로만 옮긴다 (odom 자세가 없을 때의 fallback).
     static void projectScan(const sensor_msgs::msg::LaserScan& scan, const ScanExtrinsic& extrinsic,
                             ScanAxis& xs, ScanAxis& ys);
@@ -112,7 +119,7 @@ private:
     bool sampleYawLocked(double stamp, double& yaw) const;
 
 Q_SIGNALS:
-    void scanDataReceived(const ScanAxis& xs, const ScanAxis& ys);
+    void scanDataReceived(const ScanAxis& xs, const ScanAxis& ys, double stamp);
 Q_SIGNALS:
     void planDataReceived(const ScanAxis& xs, const ScanAxis& ys);
 Q_SIGNALS:

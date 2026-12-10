@@ -94,8 +94,9 @@ map_θ += Δθ
 ### 3.2 스캔 매칭 파이프라인
 
 ```
-scan 수신
-  └─ latest-value mailbox (pending 최대 1개)
+scan 수신 (스캔 종료 시각 포함)
+  └─ latest-value mailbox (pending 최대 1개, 스캔과 시각을 함께 덮어씀)
+      └─ 예측 포즈를 스캔 시각의 odom 자세로 정렬 (map→odom 유지, poseAtOdom)
       ├─ 이동량 부족 → local_map 누적만
       └─ 이동량 충분 ─┬─ reference map 구성 (local_map + world_map 근처 점)
                    ├─ CSM 필요? ─ Yes → LUT 빌드 + CSM → NDT 정밀 보정

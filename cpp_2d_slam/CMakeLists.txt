@@ -151,6 +151,7 @@ if(BUILD_TESTING)
     test/test_loop_correction.cpp
     test/test_scan_extrinsic.cpp
     test/test_occupancy_rebuild.cpp
+    test/test_scan_time_alignment.cpp
   )
   target_link_libraries(test_cpp_2d_slam ${PROJECT_NAME}_core)
   set_tests_properties(test_cpp_2d_slam PROPERTIES

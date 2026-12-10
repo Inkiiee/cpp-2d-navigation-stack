@@ -95,19 +95,57 @@ namespace rcl_scan_match_backend{
             return;
         }
 
-        double change_x = x - odom_x;
-        double change_y = y - odom_y;
-        double change_theta = normalizeAngle(heading - odom_theta);
-
-        double local_dx = cos(odom_theta) * change_x + sin(odom_theta) * change_y;
-        double local_dy = -sin(odom_theta) * change_x + cos(odom_theta) * change_y;
-        map_x = map_x + (cos(map_theta) * local_dx - sin(map_theta) * local_dy);
-        map_y = map_y + (sin(map_theta) * local_dx + cos(map_theta) * local_dy);
-        map_theta = normalizeAngle(map_theta + change_theta);
+        // 차이만 더하므로 map 포즈는 항상 T ∘ (마지막으로 받은 odom)이다. 스캔 시각으로 되돌린
+        // 뒤 늦게 도착한 옛 odom이 와도 합성이 그대로 이어져 결국 최신 odom 기준으로 돌아온다.
+        const RobotBasePose updated = poseAtOdom(
+            RobotBasePose{map_x, map_y, map_theta},
+            RobotBasePose{odom_x, odom_y, odom_theta},
+            RobotBasePose{x, y, heading});
+        map_x = updated.tx;
+        map_y = updated.ty;
+        map_theta = updated.theta;
 
         odom_x = x;
         odom_y = y;
         odom_theta = heading;
+    }
+
+    RobotBasePose ScanMatchBackend::poseAtOdom(
+        const RobotBasePose& map_pose, const RobotBasePose& odom_pose, const RobotBasePose& target_odom)
+    {
+        // T ∘ target = map ∘ (odom⁻¹ ∘ target): odom에서 target까지의 상대 이동을 map 포즈에 붙인다.
+        const RobotBasePose delta = relativePose(odom_pose, target_odom);
+        const double c = std::cos(map_pose.theta);
+        const double s = std::sin(map_pose.theta);
+        return RobotBasePose(
+            map_pose.tx + c * delta.tx - s * delta.ty,
+            map_pose.ty + s * delta.tx + c * delta.ty,
+            normalizeAngle(map_pose.theta + delta.theta));
+    }
+
+    void ScanMatchBackend::alignPoseToScanTime(double stamp){
+        // map_x/odom_x는 "backend가 마지막으로 처리한 odom 이벤트" 시각의 값이다. mailbox는
+        // 일찍 예약된 처리 이벤트에 가장 최근 스캔을 담으므로, 그대로 쓰면 스캔 시각과 예측 포즈가
+        // backend 지연만큼(속도에 비례해) 어긋나고 매칭 결과도 엉뚱한 odom 자세와 짝지어진다.
+        // map→odom은 그대로 두고 odom 자세만 스캔 시각 것으로 바꾸면 예측, 매칭 결과, 그래프 노드와
+        // 오도메트리 엣지, 재위치 추정이 모두 스캔 시각 기준으로 맞는다.
+        pose_stamp_ = std::numeric_limits<double>::quiet_NaN();
+        Bridge::TimedPose scan_odom;
+        if(!odom_initialized_ || !bridge || !std::isfinite(stamp)
+            || !bridge->sampleOdomPose(stamp, scan_odom)){
+            return;  // 스캔 시각의 odom이 없으면 예전처럼 마지막으로 처리한 odom 기준으로 예측한다
+        }
+        const RobotBasePose aligned = poseAtOdom(
+            RobotBasePose{map_x, map_y, map_theta},
+            RobotBasePose{odom_x, odom_y, odom_theta},
+            RobotBasePose{scan_odom.x, scan_odom.y, scan_odom.yaw});
+        map_x = aligned.tx;
+        map_y = aligned.ty;
+        map_theta = aligned.theta;
+        odom_x = scan_odom.x;
+        odom_y = scan_odom.y;
+        odom_theta = normalizeAngle(scan_odom.yaw);
+        pose_stamp_ = stamp;
     }
 
     void ScanMatchBackend::imuUpdate(double yaw){
@@ -163,8 +201,8 @@ namespace rcl_scan_match_backend{
         return std::round(temp * val) / temp;
     }
 
-    void ScanMatchBackend::lidarUpdate(const ScanAxis& xs, const ScanAxis& ys){
-        if(scan_mailbox_.submit(xs, ys)){
+    void ScanMatchBackend::lidarUpdate(const ScanAxis& xs, const ScanAxis& ys, double stamp){
+        if(scan_mailbox_.submit(xs, ys, stamp)){
             QMetaObject::invokeMethod(this, [this](){ processLatestScan(); }, Qt::QueuedConnection);
         }
     }
@@ -172,13 +210,15 @@ namespace rcl_scan_match_backend{
     void ScanMatchBackend::processLatestScan(){
         ScanAxis latest_xs;
         ScanAxis latest_ys;
-        if(!scan_mailbox_.takeLatest(latest_xs, latest_ys)){
+        double latest_stamp = std::numeric_limits<double>::quiet_NaN();
+        if(!scan_mailbox_.takeLatest(latest_xs, latest_ys, latest_stamp)){
             if(scan_mailbox_.completeProcessing()){
                 QMetaObject::invokeMethod(this, [this](){ processLatestScan(); }, Qt::QueuedConnection);
             }
             return;
         }
 
+        alignPoseToScanTime(latest_stamp);
         processScan(latest_xs, latest_ys);
 
         // Process one scan per Qt event so other backend events are not starved.
@@ -210,7 +250,7 @@ namespace rcl_scan_match_backend{
             local_map.updateOccupancyMap(map_x, map_y, pixel_x, pixel_y);
             emit scanUpdated(pixel_x, pixel_y);
             emit predictedPose(map_x, map_y, map_theta);
-            if(ros_pub_) ros_pub_->publishPoseAndTF(map_x, map_y, map_theta, odom_x, odom_y, odom_theta);
+            if(ros_pub_) ros_pub_->publishPoseAndTF(map_x, map_y, map_theta, odom_x, odom_y, odom_theta, pose_stamp_);
             return;
         }
 
@@ -455,7 +495,7 @@ namespace rcl_scan_match_backend{
 
         emit scanUpdated(pixel_x, pixel_y);
         emit predictedPose(map_x, map_y, map_theta);
-        if(ros_pub_) ros_pub_->publishPoseAndTF(map_x, map_y, map_theta, odom_x, odom_y, odom_theta);
+        if(ros_pub_) ros_pub_->publishPoseAndTF(map_x, map_y, map_theta, odom_x, odom_y, odom_theta, pose_stamp_);
 
     }
 
@@ -583,7 +623,7 @@ namespace rcl_scan_match_backend{
         if(ros_pub_){
             ros_pub_->publishPoseAndTF(
                 map_x, map_y, map_theta,
-                odom_x, odom_y, odom_theta);
+                odom_x, odom_y, odom_theta, pose_stamp_);
         }
     }
 }

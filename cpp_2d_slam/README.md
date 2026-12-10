@@ -237,13 +237,23 @@ odom 변화량을 계산해 현재 `map_*` pose에 반영한다.
 - odom 기준 변화량을 현재 map 기준으로 투영
 - 결과를 `map_x`, `map_y`, `map_theta`에 누적
 
-즉, scan matching 전의 초기값 생성기 역할이다.
+즉, scan matching 전의 초기값 생성기 역할이다. 차이만 더하므로 map 포즈는 항상
+`map→odom ∘ (마지막으로 받은 odom)`이고, 같은 식을 `poseAtOdom`으로 스캔 시각 정렬에도 쓴다.
 
 #### `lidarUpdate`
 
 센서 producer에서 호출되는 `lidarUpdate`는 스캔을 latest-value mailbox에 복사하고 backend 작업을 예약하는 역할만 한다. 이미 작업이 예약되었거나 실행 중이면 새 스캔은 pending 값을 덮어쓴다. 따라서 pending scan은 최대 1개이며, Qt event queue에는 스캔마다 무거운 매칭 작업이 추가되지 않는다.
 
 실제 메인 파이프라인은 backend thread의 `processLatestScan`과 `processScan`에서 실행된다.
+
+스캔은 종료 시각(`Bridge::scanEndStamp`, deskew 기준 시각)과 함께 mailbox에 들어간다.
+`processLatestScan`은 매칭 전에 `alignPoseToScanTime`으로 예측 포즈를 그 시각에 맞춘다.
+`map_*`/`odom_*`는 backend가 마지막으로 처리한 odom 이벤트 기준이라, 일찍 예약된 처리
+이벤트에 최신 스캔이 담기면 스캔 시각과 backend 지연만큼 어긋나기 때문이다.
+map→odom은 그대로 두고 odom 자세만 Bridge odom 기록에서 보간한 스캔 시각 자세로 바꾸므로,
+예측·매칭 결과·그래프 노드와 오도메트리 엣지·재위치 추정이 모두 스캔 시각 기준이 된다.
+이후 도착하는 odom 이벤트는 차이만 더하므로 최신 odom 기준으로 자연히 돌아온다.
+스캔 시각 근처 odom이 없으면(`kMaxPoseExtrapolation` 밖) 예전처럼 마지막 odom 기준으로 예측한다.
 
 1. 일정 프레임마다 `local_map`을 submap으로 승격
 2. 승격 직전 월드 좌표의 점들을 `world_map`에 반영
@@ -420,21 +430,31 @@ Qt 위젯 기반 디버그 시각화 계층이다.
 
 -> 각 빔을 `robot_frame` 좌표로 옮긴 뒤 빔 시각의 odom 자세로 deskew
 
--> `/scan_deskewed`(`robot_frame`) 발행, `Bridge::scanDataReceived` emit
+-> `/scan_deskewed`(`robot_frame`) 발행, `Bridge::scanDataReceived(xs, ys, 스캔 종료 시각)` emit
 
 `Bridge::scanDataReceived`
 
 -> `ScanMatchBackend::lidarUpdate`
 
--> latest-value mailbox에 최신 scan 저장
+-> latest-value mailbox에 최신 scan과 그 시각 저장
 
 -> backend thread의 `processLatestScan` 예약
+
+-> 예측 포즈를 스캔 시각의 odom 자세로 정렬 (`alignPoseToScanTime`)
 
 -> scan matching 수행
 
 -> `local_map` 누적
 
 -> `predictedPose`, `scanUpdated` emit
+
+-> `/slam_pose`(스캔 시각 스탬프)와 TF `map → odom` 발행
+
+`RosPublisherNode`는 마지막 `map → odom`을 `map_odom_publish_rate`(기본 50 Hz)로 현재 시각에
+다시 보낸다. 스캔을 처리할 때만 보내면 TF `map → base_link` 조회가 가장 늦은 공통 시각에
+묶여 스캔 주기로만 갱신되기 때문이다. 다시 보내면 `odom → base_link`(로봇 드라이버) 주기로
+최신 포즈를 얻는다. SLAM이 `map_odom_hold_time`(기본 1.0 s) 넘게 새 값을 내지 않으면
+다시 보내기를 멈춰, 이를 보는 제어기가 pose timeout으로 정지하게 한다.
 
 ### 3. submap 생성
 

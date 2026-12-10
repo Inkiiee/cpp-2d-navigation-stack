@@ -12,6 +12,7 @@
 #include <QObject>
 #include <vector>
 #include <atomic>
+#include <limits>
 #include <mutex>
 #include <memory>
 #include <Eigen/Dense>
@@ -34,6 +35,8 @@ namespace rcl_scan_match_backend{
         std::atomic<double> map_x, map_y, map_theta, odom_x, odom_y, odom_theta, imu_theta;
         size_t sub_map_index = 0, frame_index = 0;
         bool odom_initialized_ = false;
+        // 현재 map_x가 가리키는 스캔 시각(초). 스캔 시각으로 맞추지 못했으면 NaN(/slam_pose는 현재 시각).
+        double pose_stamp_ = std::numeric_limits<double>::quiet_NaN();
         bool last_graph_pose_has_odom_ = false;
         rcl_slam_basic_type::RobotBasePose last_graph_odom_pose_;
 
@@ -106,13 +109,24 @@ namespace rcl_scan_match_backend{
         quint64 completedWorldMapRebuild() const;
         void completeWorldMapRebuild(quint64 generation);
 
+        // map→odom(T = map_pose ∘ odom_pose⁻¹)을 유지한 채 odom 자세만 target_odom으로 옮긴 map 포즈.
+        // odomUpdate의 증분 갱신과 스캔 시각 정렬이 같은 식을 쓴다.
+        static rcl_slam_basic_type::RobotBasePose poseAtOdom(
+            const rcl_slam_basic_type::RobotBasePose& map_pose,
+            const rcl_slam_basic_type::RobotBasePose& odom_pose,
+            const rcl_slam_basic_type::RobotBasePose& target_odom);
+
     public Q_SLOTS:
-        void lidarUpdate(const ScanAxis& xs, const ScanAxis& ys);
+        // stamp: 스캔 종료 시각(초). NaN이면 스캔 시각 정렬 없이 마지막으로 처리한 odom 기준으로 예측한다.
+        void lidarUpdate(const ScanAxis& xs, const ScanAxis& ys,
+                         double stamp = std::numeric_limits<double>::quiet_NaN());
     private:
         void processLatestScan();
         void processScan(const ScanAxis& xs, const ScanAxis& ys);
         // 재구축 완료를 반영하고(레퍼런스 캐시 무효화), world_map이 현재 포즈 좌표계와 맞는지 돌려준다.
         bool syncWorldMapRebuildState();
+        // 예측 포즈를 스캔 종료 시각의 odom 자세에 맞춘다(아래 poseAtOdom 참고).
+        void alignPoseToScanTime(double stamp);
         void enterLostState();
         void processRelocalizationScan(const ScanAxis& xs, const ScanAxis& ys);
         void publishScanAtCurrentPose(const ScanAxis& xs, const ScanAxis& ys);

@@ -8,6 +8,11 @@ standalone_local_controller:
     cmd_vel_topic: /cmd_vel
     costmap_topic: /local_costmap
     robot_frame: base_link
+    # 로봇 포즈를 TF global_frame ← robot_frame(map→odom ∘ odom→base_link)에서 읽는다.
+    # odom→base_link는 로봇 드라이버(또는 시뮬레이터)가 발행해야 한다. TF가 없거나
+    # 멈추면 pose_topic(/slam_pose, 스캔 처리 주기)으로 대신한다.
+    use_tf_pose: true
+    global_frame: map
 
     control_frequency: 20.0
     lookahead_distance: 0.4

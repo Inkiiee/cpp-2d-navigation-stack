@@ -6,11 +6,15 @@ ROS 2 기반의 2D SLAM 및 자율주행 스택입니다. odometry 예측과 조
 
 | 패키지 | 역할 |
 | --- | --- |
-| `cpp_2d_slam` | LiDAR/odometry/IMU를 이용한 2D SLAM, `/map`, `/slam_pose`, `/scan_deskewed` 발행 |
+| `cpp_2d_slam` | LiDAR/odometry/IMU를 이용한 2D SLAM, `/map`, `/slam_pose`, TF `map → odom`, `/scan_deskewed` 발행 |
 | `global_planner` | Occupancy Grid와 목표 지점을 이용한 A* 전역 경로 계획, `/plan` 발행 |
 | `local_controller` | 전역 경로 추종, 로컬 장애물 회피, `/cmd_vel` 발행 |
 
 `local_controller/launch/navigation.launch.py`가 세 패키지를 함께 실행합니다.
+
+로봇 쪽에서는 `/scan`, `/odom`과 TF `odom → base_link`(로봇 드라이버나 시뮬레이터)가 필요합니다.
+TF `odom → base_link`가 없으면 로컬 제어기는 TF `map → base_link` 대신 스캔 처리 주기의
+`/slam_pose`로 제어합니다.
 
 ## 빌드
 

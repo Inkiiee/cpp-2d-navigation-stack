@@ -16,6 +16,8 @@
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
 
 class StandaloneLocalController : public rclcpp::Node
 {
@@ -48,6 +50,9 @@ private:
   std::string cmd_vel_topic_;
   std::string costmap_topic_;
   std::string robot_frame_;
+  // 로봇 포즈를 TF global_frame ← robot_frame에서 읽는다(아래 updateTfPose 참고).
+  std::string global_frame_;
+  bool use_tf_pose_ = true;
 
   // Pure Pursuit와 목표 도착 판정에 사용하는 제어 파라미터.
   double control_frequency_ = 20.0;
@@ -91,7 +96,25 @@ private:
   size_t plan_progress_index_ = 0;
   size_t plan_reference_end_ = 0;
   geometry_msgs::msg::PoseStamped current_goal_;
+  // 이번 제어 주기에 쓰는 로봇 포즈. 매 주기 TF 포즈나 /slam_pose 중 신선한 것으로 채운다.
   geometry_msgs::msg::PoseWithCovarianceStamped current_pose_;
+  // /slam_pose 토픽으로 받은 포즈(스캔 처리 주기). TF를 못 쓸 때 대신 쓴다.
+  geometry_msgs::msg::PoseWithCovarianceStamped slam_pose_;
+  // TF global_frame ← robot_frame 포즈. map→odom(SLAM)과 odom→base_link(odom 주기)가 합성된다.
+  geometry_msgs::msg::PoseWithCovarianceStamped tf_pose_;
+  bool has_tf_pose_ = false;
+  rclcpp::Time last_tf_stamp_;
+  // TF 스탬프가 마지막으로 바뀐 steady 시각. TF가 멈추면(odom, SLAM 정지) 이 시각이 늙어 timeout된다.
+  std::chrono::steady_clock::time_point last_tf_advance_{};
+  enum class PoseSource
+  {
+    NONE,
+    TF,
+    TOPIC
+  };
+  PoseSource pose_source_ = PoseSource::NONE;
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
   std::unique_ptr<LocalCostmap> local_costmap_;
   // 입력 timeout(안전 watchdog)은 steady clock으로 잰다. ROS 시간으로 재면 use_sim_time에서
   // /clock이 멈췄을 때 경과 시간이 0으로 고정되어 timeout이 영원히 걸리지 않는다.
@@ -119,6 +142,10 @@ private:
     const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg);
   void scanCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void controlLoop();
+  // TF global_frame ← robot_frame를 조회해 새 값이면 tf_pose_와 신선도 시각을 갱신한다.
+  void updateTfPose();
+  // 신선한 포즈(TF 우선, 없으면 /slam_pose)를 current_pose_에 넣는다. 둘 다 없으면 false.
+  bool selectPose(std::chrono::steady_clock::time_point now);
 
   // Pure Pursuit 기본 속도를 계산한 뒤 충돌 회피 결과를 반환한다.
   geometry_msgs::msg::Twist computeVelocityCommand();

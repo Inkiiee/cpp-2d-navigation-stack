@@ -277,8 +277,8 @@ bool Bridge::samplePoseLocked(double stamp, TimedPose& pose) const{
     return true;
 }
 
-void Bridge::emitScanDataReceived(const ScanAxis& xs, const ScanAxis& ys){
-    emit scanDataReceived(xs, ys);
+void Bridge::emitScanDataReceived(const ScanAxis& xs, const ScanAxis& ys, double stamp){
+    emit scanDataReceived(xs, ys, stamp);
 }
 
 void Bridge::emitPlanDataReceived(const ScanAxis& xs, const ScanAxis& ys){
@@ -404,6 +404,16 @@ void Bridge::projectScan(
     }
 }
 
+double Bridge::scanEndStamp(const sensor_msgs::msg::LaserScan& scan){
+    const double beams = scan.ranges.empty() ? 0.0 : static_cast<double>(scan.ranges.size() - 1);
+    return stampToSeconds(scan.header.stamp) + static_cast<double>(scan.time_increment) * beams;
+}
+
+bool Bridge::sampleOdomPose(double stamp, TimedPose& pose) const{
+    std::lock_guard<std::mutex> lock(pose_mutex_);
+    return samplePoseLocked(stamp, pose);
+}
+
 bool Bridge::deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, ScanAxis& ys,
                         const ScanExtrinsic& extrinsic){
     xs.clear();
@@ -411,7 +421,7 @@ bool Bridge::deskewScan(const sensor_msgs::msg::LaserScan& scan, ScanAxis& xs, S
 
     const double start_stamp = stampToSeconds(scan.header.stamp);
     const double time_increment = scan.time_increment;
-    const double end_stamp = start_stamp + time_increment * static_cast<double>(scan.ranges.empty() ? 0 : (scan.ranges.size() - 1));
+    const double end_stamp = scanEndStamp(scan);
 
     TimedPose ref_pose;
     {

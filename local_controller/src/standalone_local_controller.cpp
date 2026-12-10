@@ -6,6 +6,10 @@
 #include <functional>
 #include <limits>
 
+#include "geometry_msgs/msg/transform_stamped.hpp"
+#include "tf2/exceptions.h"
+#include "tf2/time.h"
+
 StandaloneLocalController::StandaloneLocalController()
 : Node("standalone_local_controller"),
   state_since_(0, 0, RCL_ROS_TIME)
@@ -20,6 +24,9 @@ StandaloneLocalController::StandaloneLocalController()
   costmap_topic_ =
     declare_parameter<std::string>("costmap_topic", "/local_costmap");
   robot_frame_ = declare_parameter<std::string>("robot_frame", "base_link");
+  // true면 로봇 포즈를 TF global_frame ← robot_frame에서 읽고, 없거나 멈추면 pose_topic으로 대신한다.
+  use_tf_pose_ = declare_parameter<bool>("use_tf_pose", true);
+  global_frame_ = declare_parameter<std::string>("global_frame", "map");
 
   // Pure Pursuit와 목표 도착 판정 파라미터.
   control_frequency_ = declare_parameter<double>("control_frequency", 20.0);
@@ -133,6 +140,11 @@ StandaloneLocalController::StandaloneLocalController()
       &StandaloneLocalController::scanCallback, this,
       std::placeholders::_1));
 
+  if (use_tf_pose_) {
+    tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
+  }
+
   cmd_vel_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>(
     cmd_vel_topic_, rclcpp::QoS(10));
   costmap_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>(
@@ -210,9 +222,70 @@ void StandaloneLocalController::goalCallback(
 void StandaloneLocalController::poseCallback(
   const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg)
 {
-  current_pose_ = *msg;
+  slam_pose_ = *msg;
   has_pose_ = true;
   last_pose_received_ = std::chrono::steady_clock::now();
+}
+
+void StandaloneLocalController::updateTfPose()
+{
+  if (!tf_buffer_) {
+    return;
+  }
+  geometry_msgs::msg::TransformStamped transform;
+  try {
+    // 시각 0은 체인 전체의 가장 최근 공통 시각이다. cpp_2d_slam이 map→odom을 주기적으로 다시
+    // 보내므로 이 시각은 odom→base_link 주기로 새로워진다(/slam_pose는 스캔 처리 주기).
+    transform = tf_buffer_->lookupTransform(
+      global_frame_, robot_frame_, tf2::TimePointZero);
+  } catch (const tf2::TransformException &) {
+    return;  // 아직 TF가 없거나 끊겼다. 신선도 시각이 늙어 /slam_pose로 넘어간다.
+  }
+
+  const rclcpp::Time stamp(transform.header.stamp);
+  // 같은 스탬프면 새 정보가 아니므로 신선도 시각을 늘리지 않는다. 스탬프가 뒤로 가면(시뮬레이션
+  // 재시작 등) 새 값으로 받는다.
+  if (has_tf_pose_ && stamp == last_tf_stamp_) {
+    return;
+  }
+  tf_pose_.header = transform.header;
+  tf_pose_.pose.pose.position.x = transform.transform.translation.x;
+  tf_pose_.pose.pose.position.y = transform.transform.translation.y;
+  tf_pose_.pose.pose.position.z = transform.transform.translation.z;
+  tf_pose_.pose.pose.orientation = transform.transform.rotation;
+  last_tf_stamp_ = stamp;
+  last_tf_advance_ = std::chrono::steady_clock::now();
+  has_tf_pose_ = true;
+}
+
+bool StandaloneLocalController::selectPose(std::chrono::steady_clock::time_point now)
+{
+  const auto seconds_since = [&now](std::chrono::steady_clock::time_point time) {
+      return std::chrono::duration<double>(now - time).count();
+    };
+
+  PoseSource source = PoseSource::NONE;
+  if (has_tf_pose_ && seconds_since(last_tf_advance_) <= pose_timeout_) {
+    current_pose_ = tf_pose_;
+    source = PoseSource::TF;
+  } else if (has_pose_ && seconds_since(last_pose_received_) <= pose_timeout_) {
+    current_pose_ = slam_pose_;
+    source = PoseSource::TOPIC;
+  }
+
+  if (source != pose_source_) {
+    if (source == PoseSource::TF) {
+      RCLCPP_INFO(
+        get_logger(), "Robot pose from TF %s <- %s.",
+        global_frame_.c_str(), robot_frame_.c_str());
+    } else if (source == PoseSource::TOPIC) {
+      RCLCPP_INFO(
+        get_logger(), "Robot pose from %s%s.", pose_topic_.c_str(),
+        use_tf_pose_ ? " (TF unavailable or stale)" : "");
+    }
+    pose_source_ = source;
+  }
+  return source != PoseSource::NONE;
 }
 
 void StandaloneLocalController::scanCallback(
@@ -245,8 +318,8 @@ void StandaloneLocalController::controlLoop()
   const auto seconds_since = [&current_time](std::chrono::steady_clock::time_point received) {
       return std::chrono::duration<double>(current_time - received).count();
     };
-  const bool pose_is_fresh =
-    has_pose_ && seconds_since(last_pose_received_) <= pose_timeout_;
+  updateTfPose();
+  const bool pose_is_fresh = selectPose(current_time);
   const bool scan_is_fresh =
     has_scan_ && seconds_since(last_scan_received_) <= scan_timeout_;
 

@@ -98,7 +98,8 @@ void LaserScan::received(sensor_msgs::msg::LaserScan::UniquePtr msg){
     }
 
     publishDeskewedScan(*msg, xs, ys);
-    bridge_->emitScanDataReceived(xs, ys);
+    // backend는 이 시각의 odom 자세로 예측 포즈를 맞춘 뒤 매칭한다.
+    bridge_->emitScanDataReceived(xs, ys, Bridge::scanEndStamp(*msg));
 }
 
 void LaserScan::publishDeskewedScan(
