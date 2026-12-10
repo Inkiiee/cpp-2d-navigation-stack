@@ -3,9 +3,12 @@
 #include "my_pose_graph.h"
 #include "ros_publisher_node.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <chrono>
 #include <limits>
+#include <unordered_map>
+#include <utility>
 #include <QDebug>
 
 namespace rcl_scan_match_backend{
@@ -37,8 +40,12 @@ namespace rcl_scan_match_backend{
         if(ros_pub_ && std::isfinite(ros_pub_->qualityMaxCorrespondence())){
             quality_max_correspondence_ = std::max(0.0, ros_pub_->qualityMaxCorrespondence());
         }
+        if(ros_pub_ && std::isfinite(ros_pub_->scanVoxelSize())){
+            scan_voxel_size_ = std::max(0.0, ros_pub_->scanVoxelSize());
+        }
         qDebug() << "[CONFIG] match_ref_radius=" << match_ref_radius_ << "m"
-                 << "quality_max_correspondence=" << quality_max_correspondence_ << "m";
+                 << "quality_max_correspondence=" << quality_max_correspondence_ << "m"
+                 << "scan_voxel_size=" << scan_voxel_size_ << "m";
     }
 
     std::vector<sub_map>* ScanMatchBackend::getSubMaps(){
@@ -121,6 +128,55 @@ namespace rcl_scan_match_backend{
             map_pose.tx + c * delta.tx - s * delta.ty,
             map_pose.ty + s * delta.tx + c * delta.ty,
             normalizeAngle(map_pose.theta + delta.theta));
+    }
+
+    void ScanMatchBackend::downsampleScan(const ScanAxis& xs, const ScanAxis& ys, double voxel,
+                                          ScanAxis& out_x, ScanAxis& out_y)
+    {
+        const std::size_t count = std::min(xs.size(), ys.size());
+        if(!std::isfinite(voxel) || voxel <= 0.0){
+            out_x.assign(xs.begin(), xs.begin() + count);
+            out_y.assign(ys.begin(), ys.begin() + count);
+            return;
+        }
+
+        struct Accumulator{
+            double sum_x = 0.0;
+            double sum_y = 0.0;
+            std::size_t count = 0;
+        };
+        const double inverse = 1.0 / voxel;
+        std::unordered_map<std::pair<int, int>, std::size_t, rcl_slam_basic_type::PairHash> slot_of;
+        std::vector<Accumulator> slots;
+        slot_of.reserve(count);
+        slots.reserve(count);
+        for(std::size_t i = 0; i < count; ++i){
+            if(!std::isfinite(xs[i]) || !std::isfinite(ys[i])){
+                continue;
+            }
+            const std::pair<int, int> key{
+                static_cast<int>(std::floor(xs[i] * inverse)),
+                static_cast<int>(std::floor(ys[i] * inverse))};
+            const auto [it, inserted] = slot_of.emplace(key, slots.size());
+            if(inserted){
+                slots.emplace_back();
+            }
+            Accumulator& slot = slots[it->second];
+            slot.sum_x += xs[i];
+            slot.sum_y += ys[i];
+            ++slot.count;
+        }
+
+        ScanAxis result_x;
+        ScanAxis result_y;
+        result_x.reserve(slots.size());
+        result_y.reserve(slots.size());
+        for(const auto& slot : slots){
+            result_x.push_back(slot.sum_x / static_cast<double>(slot.count));
+            result_y.push_back(slot.sum_y / static_cast<double>(slot.count));
+        }
+        out_x.swap(result_x);
+        out_y.swap(result_y);
     }
 
     void ScanMatchBackend::alignPoseToScanTime(double stamp){
@@ -219,6 +275,13 @@ namespace rcl_scan_match_backend{
         }
 
         alignPoseToScanTime(latest_stamp);
+        if(scan_voxel_size_ > 0.0){
+            ScanAxis sampled_x;
+            ScanAxis sampled_y;
+            downsampleScan(latest_xs, latest_ys, scan_voxel_size_, sampled_x, sampled_y);
+            latest_xs.swap(sampled_x);
+            latest_ys.swap(sampled_y);
+        }
         processScan(latest_xs, latest_ys);
 
         // Process one scan per Qt event so other backend events are not starved.
@@ -311,8 +374,9 @@ namespace rcl_scan_match_backend{
 
             emit subMapUpdated(current_index);
 
-            // 서브맵 생성 시 ROS2 맵 퍼블리시 (내부 throttle 적용)
-            if(ros_pub_){
+            // 서브맵 생성 시 ROS2 맵 퍼블리시. throttle(2초)을 먼저 확인해, 발행하지 않을 격자를
+            // 공유 락 안에서 맵 전체 크기로 만들지 않는다.
+            if(ros_pub_ && ros_pub_->mapPublishDue()){
                 std::vector<int8_t> grid_data;
                 int gw = 0, gh = 0;
                 double ox = 0, oy = 0;
@@ -534,9 +598,18 @@ namespace rcl_scan_match_backend{
         std::vector<double> global_map_x;
         std::vector<double> global_map_y;
         std::vector<RobotBasePose> anchors;
+        bool relocalization_map_changed = false;
         {
             std::lock_guard<std::mutex> lock(shared_data_mutex_);
-            world_map.getPos(global_map_x, global_map_y, true);
+            // 맵 전체 복사와 맵 크기의 LUT는 world_map이 바뀌었을 때만 다시 만든다.
+            // LOST 동안 world_map은 재구축 말고는 바뀌지 않는다.
+            const std::uint64_t revision = world_map.revision();
+            if(!has_relocalization_map_ || revision != relocalization_map_revision_){
+                world_map.getPos(global_map_x, global_map_y, true);
+                relocalization_map_revision_ = revision;
+                has_relocalization_map_ = true;
+                relocalization_map_changed = true;
+            }
             const auto pose_snapshot = pose_graph.getPoseSnapshot();
             anchors.reserve(pose_snapshot.size() + 1);
             for(const auto& pose : pose_snapshot){
@@ -545,11 +618,15 @@ namespace rcl_scan_match_backend{
         }
         anchors.emplace_back(map_x, map_y, map_theta);
 
+        if(relocalization_map_changed){
+            // LUT 생성은 무거우므로 공유 락 밖에서 한다.
+            relocalizer_.setMap(scan_matcher, global_map_x, global_map_y);
+        }
+
         std::vector<double> scan_x(latest_xs.begin(), latest_xs.end());
         std::vector<double> scan_y(latest_ys.begin(), latest_ys.end());
         const auto result = relocalizer_.find(
             scan_matcher,
-            global_map_x, global_map_y,
             scan_x, scan_y,
             anchors);
 

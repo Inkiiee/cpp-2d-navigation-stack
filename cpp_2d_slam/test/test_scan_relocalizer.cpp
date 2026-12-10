@@ -75,6 +75,45 @@ TEST(ScanRelocalizerTest, FindsUniqueGlobalPose)
     EXPECT_GT(result->quality.inlier_ratio, 0.90);
 }
 
+TEST(ScanRelocalizerTest, CachedMapGivesSameResultAsDirectSearch)
+{
+    std::vector<double> map_x;
+    std::vector<double> map_y;
+    appendAsymmetricRoom(0.0, map_x, map_y);
+    const RobotBasePose expected_pose{1.0, 0.5, 0.0};
+    std::vector<double> scan_x;
+    std::vector<double> scan_y;
+    mapPointsToScan(map_x, map_y, expected_pose, scan_x, scan_y);
+    const std::vector<RobotBasePose> anchors{
+        expected_pose,
+        RobotBasePose{6.0, 5.0, 0.0}};
+
+    ScanMatcher matcher;
+    ScanRelocalizer cached;
+    EXPECT_FALSE(cached.hasMap());
+    EXPECT_FALSE(cached.find(matcher, scan_x, scan_y, anchors).has_value());
+
+    // 맵과 LUT를 한 번 만들어 두고 여러 번 찾아도 매번 맵을 넘긴 결과와 같아야 한다.
+    cached.setMap(matcher, map_x, map_y);
+    ASSERT_TRUE(cached.hasMap());
+    ScanRelocalizer direct_relocalizer;
+    const auto direct = direct_relocalizer.find(matcher, map_x, map_y, scan_x, scan_y, anchors);
+    ASSERT_TRUE(direct.has_value());
+    for(int attempt = 0; attempt < 2; ++attempt){
+        const auto from_cache = cached.find(matcher, scan_x, scan_y, anchors);
+        ASSERT_TRUE(from_cache.has_value());
+        EXPECT_DOUBLE_EQ(from_cache->pose.tx, direct->pose.tx);
+        EXPECT_DOUBLE_EQ(from_cache->pose.ty, direct->pose.ty);
+        EXPECT_DOUBLE_EQ(from_cache->pose.theta, direct->pose.theta);
+        EXPECT_DOUBLE_EQ(from_cache->average_score, direct->average_score);
+    }
+
+    // 점이 너무 적은 맵으로 바꾸면 재측위하지 않는다.
+    cached.setMap(matcher, std::vector<double>{0.0}, std::vector<double>{0.0});
+    EXPECT_FALSE(cached.hasMap());
+    EXPECT_FALSE(cached.find(matcher, scan_x, scan_y, anchors).has_value());
+}
+
 TEST(ScanRelocalizerTest, RejectsAmbiguousRepeatedRooms)
 {
     std::vector<double> first_x;

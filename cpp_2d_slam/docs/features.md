@@ -97,6 +97,7 @@ map_θ += Δθ
 scan 수신 (스캔 종료 시각 포함)
   └─ latest-value mailbox (pending 최대 1개, 스캔과 시각을 함께 덮어씀)
       └─ 예측 포즈를 스캔 시각의 odom 자세로 정렬 (map→odom 유지, poseAtOdom)
+      └─ scan_voxel_size(0.025 m) 격자 평균으로 다운샘플 (downsampleScan)
       ├─ 이동량 부족 → local_map 누적만
       └─ 이동량 충분 ─┬─ reference map 구성 (local_map + world_map 근처 점)
                    ├─ CSM 필요? ─ Yes → LUT 빌드 + CSM → NDT 정밀 보정
@@ -200,6 +201,10 @@ scan 수신 (스캔 종료 시각 포함)
 | 인접 조회 | `getAdjacentPos` | 반경 내 점만 |
 | 다운샘플 조회 | `getAdjacentPosDownsampled` | 반경 내 + 해상도 간소화 |
 | 맵 재구성 | `rebuildFromSubmaps` | 전체 submap으로 맵 재생성 |
+| 변경 번호 | `revision` | 내용이 바뀔 때마다 새 값 (그리기·재측위 LUT 캐시 키) |
+
+저장소는 32×32 셀 타일의 해시맵이다. 셀은 `hit`/`miss` 1바이트씩이고 위치는 키에서 계산한다.
+인접 조회는 반경에 걸친 타일만 보고, 출력 순서는 타일 (y, x) 오름차순·타일 안 행 우선으로 정해져 있다.
 
 ### 5.2 Static Cell 판정
 
@@ -222,7 +227,7 @@ static = (hit_count + miss_count >= 3) && (occupied_ratio >= 0.7)
 ### 5.4 맵 재구성 최적화
 
 `rebuildFromSubmaps`는 flat 2D 배열 기반으로 Bresenham ray tracing을 수행한다.
-hash map 대신 배열을 사용해 O(1) 셀 접근을 달성하고, 마지막에 한 번만 hash map으로 변환한다.
+타일 조회 대신 배열을 사용해 O(1) 셀 접근을 달성하고, 마지막에 한 번만 타일로 옮긴다.
 
 
 ## 6. 루프 클로저 (`LoopDetecter`)

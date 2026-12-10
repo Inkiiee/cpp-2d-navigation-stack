@@ -1,8 +1,11 @@
 #ifndef __RCL_MAP_BACKEND_EXECUTER_H__
 #define __RCL_MAP_BACKEND_EXECUTER_H__
 
+#include <array>
+#include <cstdint>
 #include <unordered_set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <Eigen/Dense>
 
@@ -11,19 +14,11 @@
 namespace rcl_map_backend_type{
     using PairHash = rcl_slam_basic_type::PairHash;
 
-    struct Weight{
-        int hit_count;
-        int miss_count;
-        size_t last_seen_frame;
-        double x, y;
-        Weight();
-    };
     struct sub_map{
         std::vector<double> x, y;
         double sensor_x = 0, sensor_y = 0; // 서브맵 생성 시 센서 위치
     };
     using weight_map_index_type = std::pair<int, int>;
-    using WeightMap = std::unordered_map<weight_map_index_type, Weight, PairHash>;
 }
 
 namespace rcl_map_backend{
@@ -47,14 +42,42 @@ namespace rcl_map_backend{
         // 맵이 달라져, 루프 클로저 때마다 /map과 매칭 레퍼런스의 성격이 바뀐다.
         static constexpr int kRayStopHitCount = 3;
 
+        // 셀 저장소: kTileSize x kTileSize 셀을 한 타일(연속 배열)로 묶고 타일만 해시맵에 둔다.
+        // 셀마다 해시 노드와 좌표 double을 두던 방식(셀당 약 70 B)보다 수십 배 작고(셀당 2 B),
+        // 반경 조회는 맵 전체가 아니라 반경에 걸친 타일만 본다.
+        // 셀 위치는 키에서 계산한다(gx * pos_r). hit/miss가 모두 0인 셀은 관측되지 않은 셀이다.
+        static constexpr int kTileBits = 5;
+        static constexpr int kTileSize = 1 << kTileBits;  // 32 셀 (0.05 m면 1.6 m)
+        static constexpr int kTileCells = kTileSize * kTileSize;
+        static_assert(kMaxHitCount <= 255 && kMaxMissCount <= 255, "counts are stored in uint8_t");
+        struct Cell{
+            std::uint8_t hit = 0;
+            std::uint8_t miss = 0;
+        };
+        struct Tile{
+            std::array<Cell, kTileCells> cells{};
+        };
+        using TileKey = std::pair<int, int>;
+
         double pos_r;
         size_t frame_index = 0;
-        WeightMap wm;
+        std::unordered_map<TileKey, Tile, PairHash> tiles_;
+        std::size_t cell_count_ = 0;   // 관측된(hit+miss > 0) 셀 수
+        std::uint64_t revision_ = 0;   // 내용이 바뀔 때마다 새 값(모든 MapBackend에서 유일)
 
         // Occupancy grid map 관련 함수들
         weight_map_index_type get_map_index(double x, double y) const;
-        bool isStaticCell(const Weight& weight) const;
-        void touchWeightCell(weight_map_index_type index);
+        static int tileCoord(int cell);
+        static int cellIndex(int cell_x, int cell_y, const TileKey& tile);
+        static bool isEmptyCell(const Cell& cell);
+        static bool isStaticCell(const Cell& cell);
+        Cell& touchCell(int gx, int gy);
+        void addHit(int gx, int gy);
+        void markModified();
+        // 관측된 셀을 결정적인 순서(타일 (y, x) 오름차순, 타일 안은 행 우선)로 돈다.
+        template<typename Fn> void forEachCell(Fn&& fn) const;
+        // [gx0, gx1] x [gy0, gy1] 안의 관측된 셀만 돈다. 순서는 forEachCell과 같다.
+        template<typename Fn> void forEachCellInBox(int gx0, int gy0, int gx1, int gy1, Fn&& fn) const;
         void markFreeRay(weight_map_index_type origin, weight_map_index_type target, const std::unordered_set<weight_map_index_type, PairHash>& hit_cells);
     public:
         MapBackend(double resolution=0.05);
@@ -75,6 +98,11 @@ namespace rcl_map_backend{
         void getOccupancyGridData(std::vector<int8_t>& data, int& width, int& height,
                                   double& origin_x, double& origin_y) const;
         void incrementFrameIndex();
+
+        // 맵 내용이 바뀔 때마다 바뀌는 값. 같으면 내용도 같다(그리기·LUT 캐시 키로 쓴다).
+        // swapMapData 뒤에는 양쪽 모두 새 값을 받는다.
+        std::uint64_t revision() const { return revision_; }
+        std::size_t cellCount() const { return cell_count_; }
     };
 }
 

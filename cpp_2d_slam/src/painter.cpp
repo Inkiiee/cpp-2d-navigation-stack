@@ -112,19 +112,28 @@ namespace rcl_painter{
     }
 
     void Painter::drawWorldMap(){
+        // world_map은 서브맵 생성이나 재구축 때만 바뀐다. 바뀌지 않았으면 GUI 스레드에서
+        // 공유 락을 잡고 맵 전체를 복사하지 않는다(backend의 매칭과 재구축을 막는다).
+        std::vector<double> x, y;
+        {
+            std::unique_lock<std::mutex> lock;
+            if(shared_data_mutex){
+                lock = std::unique_lock<std::mutex>(*shared_data_mutex);
+            }
+            const std::uint64_t revision = world_map->revision();
+            if(has_drawn_world_ && revision == drawn_world_revision_){
+                return;
+            }
+            world_map->getPos(x, y, true);
+            drawn_world_revision_ = revision;
+            has_drawn_world_ = true;
+        }
+
         world_pixmap.fill(Qt::gray);
         QPainter painter(&world_pixmap);
         QPen pen(Qt::black);
         pen.setWidth(1);
         painter.setPen(pen);
-
-        std::vector<double> x, y;
-        if(shared_data_mutex){
-            std::lock_guard<std::mutex> lock(*shared_data_mutex);
-            world_map->getPos(x, y, true);
-        } else {
-            world_map->getPos(x, y, true);
-        }
         for(size_t i=0; i<x.size(); i++){
             auto [mx, my] = worldToPixel(x[i], y[i]);
             painter.drawPoint(mx, my);

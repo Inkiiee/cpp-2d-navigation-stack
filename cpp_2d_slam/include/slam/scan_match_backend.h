@@ -44,6 +44,9 @@ namespace rcl_scan_match_backend{
         static constexpr double kOdomRotationInformation = 50.0;
         rcl_scan_match_fusion::Config fusion_config_;
         rcl_scan_relocalizer::ScanRelocalizer relocalizer_;
+        // relocalizer_에 넣어 둔 맵의 world_map revision (backend 스레드 전용).
+        std::uint64_t relocalization_map_revision_ = 0;
+        bool has_relocalization_map_ = false;
 
         enum class LocalizationState{
             TRACKING,
@@ -91,6 +94,8 @@ namespace rcl_scan_match_backend{
         double match_ref_radius_ = 5.0;
         // > 0 이면 품질 rmse를 짝 거리가 이 값 안인 점으로만 계산한다 (ros param quality_max_correspondence).
         double quality_max_correspondence_ = 0.0;
+        // 매칭 전 스캔 다운샘플 격자 크기 m (ros param scan_voxel_size). 0이면 하지 않는다.
+        double scan_voxel_size_ = 0.025;
     public:
         ScanMatchBackend(Bridge* b, double pos_r=0.05, QObject* parent=nullptr);
         virtual ~ScanMatchBackend();
@@ -111,6 +116,11 @@ namespace rcl_scan_match_backend{
 
         // map→odom(T = map_pose ∘ odom_pose⁻¹)을 유지한 채 odom 자세만 target_odom으로 옮긴 map 포즈.
         // odomUpdate의 증분 갱신과 스캔 시각 정렬이 같은 식을 쓴다.
+        // voxel 크기 격자마다 점들의 평균 1개로 줄인다. 출력 순서는 각 격자의 첫 점 순서다.
+        // voxel이 0 이하이거나 유한하지 않으면 그대로 복사한다.
+        static void downsampleScan(const ScanAxis& xs, const ScanAxis& ys, double voxel,
+                                   ScanAxis& out_x, ScanAxis& out_y);
+
         static rcl_slam_basic_type::RobotBasePose poseAtOdom(
             const rcl_slam_basic_type::RobotBasePose& map_pose,
             const rcl_slam_basic_type::RobotBasePose& odom_pose,

@@ -165,7 +165,8 @@ namespace rcl_slam{
                      << "us mapUpdate=" << map_us << "us total=" << total_us << "us ("
                      << total_us / 1000 << "ms)";
 
-            if(ros_pub_){
+            // throttle을 먼저 확인하고, 발행할 때만 맵 전체 격자를 만든다.
+            if(ros_pub_ && ros_pub_->mapPublishDue()){
                 std::vector<int8_t> grid_data;
                 int width = 0;
                 int height = 0;

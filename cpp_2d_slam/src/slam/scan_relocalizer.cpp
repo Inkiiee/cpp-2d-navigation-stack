@@ -20,6 +20,8 @@ constexpr double kMinimumInlierRatio = 0.50;
 constexpr double kDistinctTranslation = 0.75;
 constexpr double kDistinctRotation = 0.50;
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kLookupResolution = 0.05;
+constexpr double kLookupSigma = 0.10;
 
 struct Candidate
 {
@@ -42,6 +44,35 @@ bool isDistinct(const Candidate& first, const Candidate& second)
 }
 }
 
+void ScanRelocalizer::setMap(
+    rcl_scan_match::ScanMatcher& matcher,
+    const std::vector<double>& map_x,
+    const std::vector<double>& map_y)
+{
+    const std::size_t map_count = std::min(map_x.size(), map_y.size());
+    map_x_.assign(map_x.begin(), map_x.begin() + map_count);
+    map_y_.assign(map_y.begin(), map_y.begin() + map_count);
+    has_map_ = false;
+    lookup_table_ = rcl_scan_match_type::LookupTable{};
+    if(map_count < kMinimumMapPoints){
+        return;
+    }
+    lookup_table_ = matcher.buildLookupTable(map_x_, map_y_, kLookupResolution, kLookupSigma);
+    has_map_ = !lookup_table_.data.empty();
+}
+
+std::optional<Result> ScanRelocalizer::find(
+    rcl_scan_match::ScanMatcher& matcher,
+    const std::vector<double>& scan_x,
+    const std::vector<double>& scan_y,
+    const std::vector<rcl_slam_basic_type::RobotBasePose>& anchors) const
+{
+    if(!has_map_){
+        return std::nullopt;
+    }
+    return findInMap(matcher, map_x_, map_y_, lookup_table_, scan_x, scan_y, anchors);
+}
+
 std::optional<Result> ScanRelocalizer::find(
     rcl_scan_match::ScanMatcher& matcher,
     const std::vector<double>& map_x,
@@ -51,22 +82,37 @@ std::optional<Result> ScanRelocalizer::find(
     const std::vector<rcl_slam_basic_type::RobotBasePose>& anchors) const
 {
     const std::size_t map_count = std::min(map_x.size(), map_y.size());
+    if(map_count < kMinimumMapPoints){
+        return std::nullopt;
+    }
+    const std::vector<double> valid_map_x(map_x.begin(), map_x.begin() + map_count);
+    const std::vector<double> valid_map_y(map_y.begin(), map_y.begin() + map_count);
+    const auto lookup_table = matcher.buildLookupTable(
+        valid_map_x, valid_map_y, kLookupResolution, kLookupSigma);
+    if(lookup_table.data.empty()){
+        return std::nullopt;
+    }
+    return findInMap(matcher, valid_map_x, valid_map_y, lookup_table, scan_x, scan_y, anchors);
+}
+
+std::optional<Result> ScanRelocalizer::findInMap(
+    rcl_scan_match::ScanMatcher& matcher,
+    const std::vector<double>& valid_map_x,
+    const std::vector<double>& valid_map_y,
+    const rcl_scan_match_type::LookupTable& lookup_table,
+    const std::vector<double>& scan_x,
+    const std::vector<double>& scan_y,
+    const std::vector<rcl_slam_basic_type::RobotBasePose>& anchors) const
+{
     const std::size_t scan_count = std::min(scan_x.size(), scan_y.size());
-    if(map_count < kMinimumMapPoints
+    if(valid_map_x.size() < kMinimumMapPoints
         || scan_count < kMinimumScanPoints
         || anchors.empty()){
         return std::nullopt;
     }
 
-    std::vector<double> valid_map_x(map_x.begin(), map_x.begin() + map_count);
-    std::vector<double> valid_map_y(map_y.begin(), map_y.begin() + map_count);
     std::vector<double> valid_scan_x(scan_x.begin(), scan_x.begin() + scan_count);
     std::vector<double> valid_scan_y(scan_y.begin(), scan_y.begin() + scan_count);
-    const auto lookup_table = matcher.buildLookupTable(
-        valid_map_x, valid_map_y, 0.05, 0.10);
-    if(lookup_table.data.empty()){
-        return std::nullopt;
-    }
 
     const std::size_t anchor_stride = std::max<std::size_t>(
         1, (anchors.size() + kMaximumAnchorCount - 1) / kMaximumAnchorCount);

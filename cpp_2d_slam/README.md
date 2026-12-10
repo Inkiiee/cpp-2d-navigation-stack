@@ -246,6 +246,10 @@ odom 변화량을 계산해 현재 `map_*` pose에 반영한다.
 
 실제 메인 파이프라인은 backend thread의 `processLatestScan`과 `processScan`에서 실행된다.
 
+매칭 전에 스캔을 `scan_voxel_size`(기본 0.025 m) 격자로 다운샘플한다(격자마다 점들의 평균 1개,
+`downsampleScan`). 가까운 벽에 몰린 점이 CSM 점수와 NDT 비용을 지배하지 않게 하고 점 수를 줄인다.
+격자가 맵 해상도(0.05 m)의 절반이라 점유 갱신에 쓰이는 셀은 거의 그대로다. 0이면 하지 않는다.
+
 스캔은 종료 시각(`Bridge::scanEndStamp`, deskew 기준 시각)과 함께 mailbox에 들어간다.
 `processLatestScan`은 매칭 전에 `alignPoseToScanTime`으로 예측 포즈를 그 시각에 맞춘다.
 `map_*`/`odom_*`는 backend가 마지막으로 처리한 odom 이벤트 기준이라, 일찍 예약된 처리
@@ -288,6 +292,8 @@ map→odom은 그대로 두고 odom 자세만 Bridge odom 기록에서 보간한
 
 - `LOST`와 `RELOCALIZING` 동안에는 잘못된 위치로 map이 오염되지 않도록 `local_map` 갱신을 중지한다.
 - 누적된 static `world_map` 전체와 과거 pose graph node를 이용해 위치와 방향 후보를 탐색한다.
+  맵 점군과 맵 크기의 LUT는 `world_map.revision()`이 바뀌었을 때만 다시 만들고(`ScanRelocalizer::setMap`),
+  재측위 시도마다(3 스캔마다) 새로 할당하지 않는다.
 - 반복 구조에서 비슷한 후보가 둘 이상 나오면 score margin 검사를 통해 복구를 거부한다.
 - 서로 다른 두 scan이 일관된 `map -> odom` 변환을 만들 때만 pose를 재설정한다.
 - 복구가 확정되면 local map과 reference cache를 초기화하고 `TRACKING`으로 돌아간다.
@@ -346,8 +352,13 @@ pose 수가 늘어날수록 메모리와 계산량 차이가 크게 난다.
 
 occupancy map 역할을 한다.
 
-- 내부 저장소는 `std::map<pair<int,int>, Weight>`
-- 각 cell은 `hit_count`, `miss_count`를 가진다.
+- 내부 저장소는 32×32 셀을 연속 배열로 묶은 타일(`Tile`)의 해시맵이다. 셀은 `hit`, `miss`
+  (각 1바이트, 상한 20)만 갖고 위치는 키에서 계산한다(`gx * resolution`). 셀마다 해시 노드와
+  좌표를 두던 방식(셀당 약 70 B)보다 수십 배 작다(셀당 2 B + 타일 오버헤드).
+- `getAdjacentPos*`는 반경에 걸친 타일만 보므로 비용이 맵 전체가 아니라 반경 크기에 비례한다.
+- 출력 순서는 타일 (y, x) 오름차순, 타일 안은 행 우선으로 정해져 있어 같은 내용이면 결과도 같다.
+- `revision()`은 내용이 바뀔 때마다 새 값이 된다. Painter의 다시 그리기와 재측위 LUT 캐시가
+  이 값이 바뀌었을 때만 맵을 다시 읽는다.
 - `updateOccupancyMap`은 ray 기반 free-space marking까지 수행한다.
 
 현재 map 처리 방식은 아래와 같다.
@@ -372,7 +383,7 @@ Qt 위젯 기반 디버그 시각화 계층이다.
 
 현재 `predictedPoseUpdate`가 들어올 때마다
 
-1. world map 다시 그림
+1. world map 다시 그림 (5 프레임마다, 그리고 world map `revision()`이 바뀌었을 때만 공유 락을 잡고 복사)
 2. trajectory 그림
 3. 현재 로봇 방향 화살표 그림
 
@@ -545,13 +556,13 @@ g2o가 없을 때도 이제 dense Hessian이 아니라 sparse Hessian을 쓴다.
 
 ### 아직 성능 병목이 될 가능성이 큰 부분
 
-1. `MapBackend` 내부 컨테이너가 `std::map`
-2. `getAdjacentPos`가 전체 map 순회 기반
-3. `Painter`가 pose update마다 world map 전체를 다시 그림
-4. `LoopDetecter`가 후보 submap 복사를 수행
-5. `runNDT` 내부 cell lookup이 반복적으로 일어남
+1. `LoopDetecter`가 후보 submap 복사를 수행
+2. `runNDT` 내부 cell lookup이 반복적으로 일어남
+3. `/map` 발행(`getOccupancyGridData`)과 재구축(`rebuildFromSubmaps`)은 여전히 맵 전체 크기에 비례
+   (발행은 2초 throttle을 먼저 확인하고 통과할 때만 격자를 만든다)
 
-즉, 작은 규모에서는 충분히 돌아가지만 map이 커지면 map 조회와 렌더링 쪽이 먼저 병목이 될 가능성이 높다.
+맵 저장소는 타일 방식이라 셀당 메모리가 작고, 반경 조회는 주변 타일만 본다.
+Painter는 world map이 바뀌었을 때만 다시 복사하고, 재측위 LUT는 맵이 바뀔 때만 다시 만든다.
 
 
 ## 현재 코드에서 주의해서 볼 부분

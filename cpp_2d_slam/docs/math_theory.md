@@ -500,4 +500,4 @@ $$
 
 $2654435761 \approx 2^{32} / \phi$ (피보나치 해싱 상수)로, 해시 충돌을 줄인다.
 
-**사용 위치**: `slam_basic.h::PairHash`
+**사용 위치**: `slam_basic.h::PairHash` (맵 타일 키, ray tracing hit 셀 집합, 스캔 다운샘플 격자)

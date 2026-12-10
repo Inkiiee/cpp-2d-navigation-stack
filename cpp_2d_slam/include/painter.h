@@ -25,6 +25,9 @@ namespace rcl_painter{
         double pos_r;
         bool is_lidar_visible = true;
         int paint_frame_counter_ = 0;
+        // 마지막으로 그린 world_map revision. 같으면 공유 락을 잡고 맵을 복사하지 않는다.
+        std::uint64_t drawn_world_revision_ = 0;
+        bool has_drawn_world_ = false;
         std::atomic<bool> paint_busy_{false};
         QPixmap pixmap, lader_pixmap, world_pixmap, plan_pixmap;
         QLabel* label;

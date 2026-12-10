@@ -34,6 +34,9 @@ public:
         match_ref_radius_ = this->declare_parameter<double>("match_ref_radius", 5.0);
         // > 0 이면 정합 품질 rmse를 짝 거리가 이 값 안인 점으로만 계산한다 m. 0이면 모든 점(기존 동작).
         quality_max_correspondence_ = this->declare_parameter<double>("quality_max_correspondence", 0.0);
+        // 매칭 전에 스캔을 이 크기(m)의 격자로 다운샘플한다(격자마다 점들의 평균 1개). 가까운 벽에
+        // 몰린 점이 CSM 점수와 NDT 비용을 지배하지 않게 하고 점 수를 줄인다. 0이면 하지 않는다.
+        scan_voxel_size_ = this->declare_parameter<double>("scan_voxel_size", 0.025);
 
         // map→odom은 스캔을 처리할 때만 바뀐다. 그때만 보내면 TF map→base_link 조회가 가장 늦은
         // 공통 시각(마지막 map→odom)에 묶여 스캔 주기로만 갱신된다. 마지막 값을 이 주기(Hz)로 현재
@@ -52,6 +55,7 @@ public:
 
     double matchRefRadius() const { return match_ref_radius_; }
     double qualityMaxCorrespondence() const { return quality_max_correspondence_; }
+    double scanVoxelSize() const { return scan_voxel_size_; }
 
     // map→odom TF + 보정된 포즈 퍼블리시 (스캔매칭 결과마다 호출)
     // pose_stamp: map 포즈가 가리키는 스캔 시각(초). NaN이면 /slam_pose를 현재 시각으로 찍는다.
@@ -112,6 +116,14 @@ public:
         goal_pose_pub_->publish(goal_msg);
     }
 
+    // 지금 publishMap을 부르면 throttle을 통과하는가. 맵 전체 격자(getOccupancyGridData)는
+    // 크기가 맵에 비례하므로, 이것을 먼저 확인하고 통과할 때만 만든다.
+    bool mapPublishDue()
+    {
+        std::lock_guard<std::mutex> lock(map_publish_mutex_);
+        return mapPublishDueLocked(std::chrono::steady_clock::now());
+    }
+
     // OccupancyGrid 맵 퍼블리시 (최소 2초 간격으로 throttle)
     void publishMap(const std::vector<int8_t>& data, int width, int height,
                     double origin_x, double origin_y, double resolution)
@@ -119,11 +131,7 @@ public:
         auto now = std::chrono::steady_clock::now();
         {
             std::lock_guard<std::mutex> lock(map_publish_mutex_);
-            if (map_published_once_) {
-                auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    now - last_map_time_).count();
-                if (elapsed_ms < 2000) return;
-            }
+            if (!mapPublishDueLocked(now)) return;
             last_map_time_ = now;
             map_published_once_ = true;
         }
@@ -143,6 +151,13 @@ public:
     }
 
 private:
+    static constexpr std::chrono::milliseconds kMapPublishInterval{2000};
+
+    bool mapPublishDueLocked(std::chrono::steady_clock::time_point now) const
+    {
+        return !map_published_once_ || now - last_map_time_ >= kMapPublishInterval;
+    }
+
     void republishMapToOdom()
     {
         std::lock_guard<std::mutex> lock(map_odom_mutex_);
@@ -183,6 +198,7 @@ private:
     std::mutex map_publish_mutex_;
     double match_ref_radius_ = 5.0;
     double quality_max_correspondence_ = 0.0;
+    double scan_voxel_size_ = 0.025;
 
     // map→odom 주기 재발행 상태. backend 스레드(publishPoseAndTF)와 executor 타이머가 함께 쓴다.
     double map_odom_publish_rate_ = 50.0;
