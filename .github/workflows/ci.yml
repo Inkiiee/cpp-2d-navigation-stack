@@ -7,19 +7,35 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-22.04
+    # GitHub 기본 러너에서 apt로 ROS를 깔면 실행마다 결과가 달라, 가끔 rclcpp를 찾는 CMake
+    # 구성 단계에서 "No 'rosidl_typesupport_c' found"로 실패했다(코드와 무관, 같은 커밋도
+    # 성공/실패가 번갈아 남). setup-ros 문서의 권장대로 ROS Humble desktop이 미리 깔린
+    # 컨테이너에서 돌린다.
+    container:
+      image: rostooling/setup-ros-docker:ubuntu-jammy-ros-humble-desktop-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
+      # 이후 단계가 쓰는 git(checkout, action-ros-ci의 vcs import)과 sudo를 컨테이너에
+      # 갖추므로 맨 앞에 둔다.
       - name: Set up ROS 2 Humble
         uses: ros-tooling/setup-ros@v0.7
         with:
           required-ros-distributions: humble
 
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Install Qt 6
         run: |
           sudo apt-get update
           sudo apt-get install --yes qt6-base-dev
+
+      # 다시 실패하면 ROS 설치 문제인지 바로 보이도록, 빌드 전에 메시지 typesupport가
+      # ament 인덱스에 등록돼 있는지 확인한다.
+      - name: Check ROS 2 message typesupports
+        run: |
+          index=/opt/ros/humble/share/ament_index/resource_index/rosidl_typesupport_c
+          ls "$index"
+          test -n "$(ls -A "$index")"
 
       - name: Build and test packages
         uses: ros-tooling/action-ros-ci@v0.3
